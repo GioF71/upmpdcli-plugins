@@ -97,6 +97,7 @@ static bool onwindows = true;
 #include <Shlobj.h>
 #include <Shlwapi.h>
 #include <Stringapiset.h>
+#include <pathcch.h>
 
 #include <sys/utime.h>
 #include <sys/stat.h>
@@ -110,10 +111,6 @@ static bool onwindows = true;
 #endif
 #ifndef S_ISREG
 # define S_ISREG(ST_MODE) (((ST_MODE) & _S_IFMT) == _S_IFREG)
-#endif
-#define MAXPATHLEN PATH_MAX
-#ifndef PATH_MAX
-#define PATH_MAX MAX_PATH
 #endif
 #ifndef R_OK
 #define R_OK 4
@@ -418,8 +415,8 @@ std::string path_shortpath(const std::string& path)
         LOGERR("GetShortPathNameW failed for [" << path << "]\n");
         return path;
     } else if (ret >= MAX_PATH) {
-        LOGERR("GetShortPathNameW [" << path << "] too long " <<
-               path.size() << " MAX_PATH " << MAX_PATH << "\n");
+        LOGERR("GetShortPathNameW [" << path << "] too long, would return " <<
+               ret << " MAX_PATH is " << MAX_PATH << "\n");
         return path;
     }
     std::string shortpath;
@@ -487,13 +484,21 @@ void pathut_setargv0(const char *a0)
 #ifdef _WIN32
 std::string path_thisexecdir()
 {
-    wchar_t text[MAX_PATH];
-    GetModuleFileNameW(NULL, text, MAX_PATH);
-#ifdef NTDDI_WIN8_future
-    PathCchRemoveFileSpec(text, MAX_PATH);
-#else
-    PathRemoveFileSpecW(text);
-#endif
+    // It seems that there is no way to obtain the needed buffer size from GetModuleFilenameW
+    // besides checking for ERROR_INSUFFICIENT_BUFFER and retrying with a bigger buffer. We don't
+    // bother, just use a reasonably big buffer. Note that there is no reason to use MAX_PATH here
+    // this could be a long path. Maybe ?
+    // According to https://support.microsoft.com/en-us/onedrive/what-are-file-path-length-limits No
+    // MS app currently (2026) supports more than 1024 characters in a path. Allow for more for
+    // some future breathing space.
+    static const int mbufferwchars = 2*1024;
+    wchar_t text[mbufferwchars];
+    auto ret = GetModuleFileNameW(NULL, text, mbufferwchars);
+    if (ret == 0 || ret == mbufferwchars) {
+        LOGERR("path_thisexecdir: GetModuleFileNameW err. bsize: " << mbufferwchars << " wchars\n");
+        return "c:/";
+    }
+    PathCchRemoveFileSpec(text, mbufferwchars);
     std::string path;
     wchartoutf8(text, path);
     if (path.empty()) {
@@ -1195,8 +1200,8 @@ std::string path_cwd()
     path_slashize(sdname);
     return sdname;
 #else
-    char wd[MAXPATHLEN+1];
-    if (nullptr == getcwd(wd, MAXPATHLEN+1)) {
+    char wd[PATH_MAX + 1];
+    if (nullptr == getcwd(wd, PATH_MAX + 1)) {
         return std::string();
     }
     return wd;

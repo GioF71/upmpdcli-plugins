@@ -68,15 +68,6 @@ using namespace std;
 #define SOCKLEN_T socklen_t
 #endif
 
-// Size of path buffer in sockaddr_un (AF_UNIX socket
-// addr). Mysteriously it is 108 (explicit value) under linux, no
-// define accessible. Let's take a little margin as it appears that
-// some systems use 92. I believe we could also malloc a variable size
-// struct but why bother.
-#ifndef UNIX_PATH_MAX
-#define UNIX_PATH_MAX 90
-#endif
-
 // Need &one, &zero for setsockopt...
 static const int one = 1;
 static const int zero = 0;
