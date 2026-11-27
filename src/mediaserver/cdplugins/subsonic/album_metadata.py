@@ -17,6 +17,7 @@
 import datetime
 from typing import Any
 
+import text_util
 from metadata import Metadata
 from metadata_model import AlbumMetadataModel
 
@@ -24,17 +25,20 @@ from metadata_model import AlbumMetadataModel
 class AlbumMetadata(Metadata):
 
     def get_value(self, album_metadata_model: AlbumMetadataModel, dflt: Any = None) -> Any | None:
-        v: Any = self._get(album_metadata_model.column_name)
+        v: Any = self._get(album_metadata_model.column_name.value)
         if v is None and dflt is not None:
             v = dflt
         return v
 
     def set_value(self, album_metadata_model: AlbumMetadataModel, value: Any):
-        return self._set(album_metadata_model.column_name, value)
+        # don't set if value is None, or if it's an empty string
+        if value is None or (isinstance(value, str) and len(value) == 0):
+            return
+        return self._set(album_metadata_model.column_name.value, value)
 
     @property
-    def album_id(self) -> str | None:
-        return self.get_value(AlbumMetadataModel.ALBUM_ID)
+    def album_id(self) -> str:
+        return self._get_mandatory_value(AlbumMetadataModel.ALBUM_ID.column_name.value)
 
     @property
     def quality_badge(self) -> str | None:
@@ -57,12 +61,16 @@ class AlbumMetadata(Metadata):
         return self.get_value(AlbumMetadataModel.ALBUM_MB_ID)
 
     @property
+    def album_comment(self) -> str | None:
+        return self.get_value(AlbumMetadataModel.ALBUM_COMMENT)
+
+    @property
     def album_artist_id(self) -> str | None:
         return self.get_value(AlbumMetadataModel.ALBUM_ARTIST_ID)
 
     @property
-    def album_path(self) -> str | None:
-        return self.get_value(AlbumMetadataModel.ALBUM_PATH)
+    def album_path(self) -> list[str]:
+        return sorted(set(text_util.text_to_str_list(self.get_value(AlbumMetadataModel.ALBUM_PATH))))
 
     @property
     def album_artist(self) -> str | None:
@@ -105,8 +113,12 @@ class AlbumMetadata(Metadata):
         return self.get_value(AlbumMetadataModel.ALBUM_GENRE)
 
     @property
-    def album_genre_list(self) -> str | None:
-        return self.get_value(AlbumMetadataModel.ALBUM_GENRE_LIST)
+    def album_genre_list(self) -> list[str]:
+        return sorted(set(text_util.text_to_str_list(self.get_value(AlbumMetadataModel.ALBUM_GENRE_LIST))))
+
+    @property
+    def album_grouping_list(self) -> list[str]:
+        return sorted(set(text_util.text_to_str_list(self.get_value(AlbumMetadataModel.ALBUM_GROUPING))))
 
     @property
     def album_mood_list(self) -> str | None:
@@ -125,11 +137,15 @@ class AlbumMetadata(Metadata):
         return self.get_value(AlbumMetadataModel.ALBUM_USER_RATING)
 
     @property
-    def album_display_artist(self) -> int | None:
+    def album_display_artist(self) -> str | None:
         return self.get_value(AlbumMetadataModel.ALBUM_DISPLAY_ARTIST, "")
 
     @property
-    def album_explicit_status(self) -> int | None:
+    def album_artist_musicbrainz_id(self) -> str | None:
+        return self.get_value(AlbumMetadataModel.ALBUM_ARTIST_MB_ID, "")
+
+    @property
+    def album_explicit_status(self) -> str | None:
         return self.get_value(AlbumMetadataModel.ALBUM_EXPLICIT_STATUS)
 
     @property
@@ -143,6 +159,10 @@ class AlbumMetadata(Metadata):
     @property
     def album_original_release_date_str(self) -> str | None:
         return self.get_value(AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_STR, "")
+
+    @property
+    def album_replay_gain(self) -> str | None:
+        return self.get_value(AlbumMetadataModel.ALBUM_REPLAY_GAIN, "")
 
     @property
     def created_timestamp(self) -> datetime.datetime | None:

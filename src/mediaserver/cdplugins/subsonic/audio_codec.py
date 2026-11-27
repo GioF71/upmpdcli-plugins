@@ -28,27 +28,26 @@ class _AudioCodecData:
             codec_name: str,
             lossless: bool,
             suffixes: list[str] | None = None):
-        self.__codec_name: str = codec_name
-        self.__lossless: bool = lossless
-        self.__suffixes: list[str] = ([x.lower() for x in suffixes]
-                                      if len(suffixes if suffixes else []) > 0
+        self._codec_name: str = codec_name
+        self._lossless: bool = lossless
+        self._suffixes: list[str] = ([x.lower() for x in suffixes]
+                                      if suffixes and len(suffixes) > 0
                                       else [codec_name.lower()])
 
     @property
     def codec_name(self) -> str:
-        return self.__codec_name
+        return self._codec_name
 
     @property
-    def lossless(self) -> str:
-        return self.__lossless
+    def lossless(self) -> bool:
+        return self._lossless
 
     @property
     def suffixes(self) -> list[str]:
-        return self.__suffixes
+        return self._suffixes
 
 
 class AudioCodec(Enum):
-
     FLAC = _AudioCodecData(
         codec_name="flac",
         lossless=True,
@@ -103,7 +102,7 @@ class AudioCodec(Enum):
         return self.value.codec_name
 
     @property
-    def lossless(self) -> str:
+    def lossless(self) -> bool:
         return self.value.lossless
 
     @property
@@ -112,14 +111,12 @@ class AudioCodec(Enum):
 
 
 class ResolutionStatus(Enum):
-
     HIRES = "hires"
     STD = "standard"
     LOW = "low"
 
 
 class LosslessStatus(Enum):
-
     LOSSLESS = "lossless"
     LOSSY = "lossy"
     MIXED = "mixed"
@@ -135,9 +132,11 @@ def get_lossless_status_by_value(v: str) -> LosslessStatus:
     raise AudioCodecException(f"get_lossless_status_by_value no match for [{v}]")
 
 
-def is_lossless(suffix: str):
+def is_lossless(suffix: str | None, allow_none: bool = True) -> bool:
     if not suffix:
-        raise AudioCodecException("is_lossless requires a valid suffix")
+        if not allow_none:
+            raise AudioCodecException("is_lossless requires a valid suffix")
+        return False
     lower_suffix: str = suffix.lower()
     audio_codec: AudioCodec
     for audio_codec in AudioCodec:
@@ -148,10 +147,10 @@ def is_lossless(suffix: str):
     return False
 
 
-def is_lossy(suffix: str):
-    return not is_lossless(suffix)
+def is_lossy(suffix: str | None, allow_none: bool = True) -> bool:
+    return not is_lossless(suffix=suffix, allow_none=allow_none)
 
 
-def get_lossless_status(suffix: str) -> LosslessStatus:
-    v: bool = is_lossless(suffix)
+def get_lossless_status(suffix: str | None) -> LosslessStatus:
+    v: bool = is_lossless(suffix=suffix)
     return LosslessStatus.LOSSLESS if (v is True) else LosslessStatus.LOSSY

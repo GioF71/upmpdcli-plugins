@@ -17,11 +17,16 @@ from enum import Enum
 
 
 class UpMpdMeta(Enum):
+    DESCRIPTION = "description"
+    FEATURED_ALBUM = "featuredalbum"
+    FEATURED_ARTIST = "featuredartist"
     ALBUM_QUALITY = "albumquality"
     ALBUM_VERSION = "albumversion"
+    ALBUM_GROUPING = "albumgrouping"
     ALBUM_EXPLICIT_STATUS = "albumexplicitstatus"
     ALBUM_ID = "albumid"
     ALBUM_MUSICBRAINZ_ID = "albummusicbrainzid"
+    ALBUM_COMMENT = "albumcomment"
     ALBUM_RECORD_LABELS = "albumrecordlabels"
     ALBUM_DURATION = "albumduration"
     ALBUM_DISC_AND_TRACK_COUNTERS = "albumdisctrackcounters"
@@ -59,11 +64,12 @@ class UpMpdMeta(Enum):
     ALBUM_AVERAGE_BITRATE = "albumaveragebitrate"
     ALBUM_GAIN = "albumgain"
     TRACK_GAIN = "trackgain"
+    TRACK_COMMENT = "trackcomment"
     TRACK_EXPLICIT_STATUS = "trackexplicitstatus"
 
 
-def get_duration_display_from_sec(duration_sec: int) -> str:
-    if duration_sec < 0:
+def get_duration_display_from_sec(duration_sec: int | None) -> str:
+    if duration_sec is None or duration_sec < 0:
         # duration is invalid
         return "<invalid duration>"
     # hours, minutes, seconds

@@ -14,18 +14,20 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 from enum import Enum
+from typing import NamedTuple
+
+
+class _CodecDelimiterStyleData(NamedTuple):
+    left: str
+    right: str
 
 
 class CodecDelimiterStyle(Enum):
+    SQUARE = _CodecDelimiterStyleData(left="[", right="]")
+    ROUND = _CodecDelimiterStyleData(left="(", right=")")
 
-    SQUARE = 0, "[", "]"
-    ROUND = 1, "(", ")"
+    @property
+    def left(self) -> str: return self.value.left
 
-    def __init__(self, num: int, left: str, right: str):
-        self.__num: int = num
-        self.__left: str = left
-        self.__right: str = right
-
-    def get_num(self) -> int: return self.__num
-    def get_left(self) -> str: return self.__left
-    def get_right(self) -> str: return self.__right
+    @property
+    def right(self) -> str: return self.value.right

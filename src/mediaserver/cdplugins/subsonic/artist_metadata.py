@@ -25,45 +25,45 @@ from metadata_model import ArtistMetadataModel
 class ArtistMetadata(Metadata):
 
     def get_value(self, artist_metadata_model: ArtistMetadataModel) -> Any | None:
-        return self._get(artist_metadata_model.column_name)
+        return self._get(artist_metadata_model.column_name.value)
 
     def set_value(self, artist_metadata_model: ArtistMetadataModel, value: Any):
-        return self._set(artist_metadata_model.column_name, value)
+        return self._set(artist_metadata_model.column_name.value, value)
 
     @property
     def artist_id(self) -> str:
-        return self.get_value(ArtistMetadataModel.ARTIST_ID)
+        return self._get_mandatory_value(ArtistMetadataModel.ARTIST_ID.column_name.value)
 
     @property
-    def artist_name(self) -> str:
+    def artist_name(self) -> str | None:
         return self.get_value(ArtistMetadataModel.ARTIST_NAME)
 
     @property
-    def artist_musicbrainz_id(self) -> str:
+    def artist_musicbrainz_id(self) -> str | None:
         return self.get_value(ArtistMetadataModel.ARTIST_MB_ID)
 
     @property
-    def artist_album_count(self) -> int:
+    def artist_album_count(self) -> int | None:
         return self.get_value(ArtistMetadataModel.ARTIST_ALBUM_COUNT)
 
     @property
-    def artist_cover_art(self) -> str:
+    def artist_cover_art(self) -> str | None:
         return self.get_value(ArtistMetadataModel.ARTIST_COVER_ART)
 
     @property
-    def artist_media_type(self) -> str:
+    def artist_media_type(self) -> str | None:
         return self.get_value(ArtistMetadataModel.ARTIST_MEDIA_TYPE)
 
     @property
-    def artist_sort_name(self) -> str:
+    def artist_sort_name(self) -> str | None:
         return self.get_value(ArtistMetadataModel.ARTIST_SORT_NAME)
 
     @property
-    def created_timestamp(self) -> datetime.datetime:
+    def created_timestamp(self) -> datetime.datetime | None:
         return self.get_value(ArtistMetadataModel.CREATED_TIMESTAMP)
 
     @property
-    def updated_timestamp(self) -> datetime.datetime:
+    def updated_timestamp(self) -> datetime.datetime | None:
         return self.get_value(ArtistMetadataModel.UPDATED_TIMESTAMP)
 
     def update(

@@ -1,16 +1,21 @@
-class ReplayGain:
+# Copyright (C) 2026 Giovanni Fulco
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-    def __init__(
-            self,
-            album_gain: float | None = None,
-            track_gain: float | None = None):
-        self.__album_gain: float = album_gain
-        self.__track_gain: float = track_gain
+from typing import NamedTuple
 
-    @property
-    def album_gain(self) -> float | None:
-        return self.__album_gain
 
-    @property
-    def track_gain(self) -> float | None:
-        return self.__track_gain
+class ReplayGain(NamedTuple):
+    album_gain: float | None
+    track_gain: float | None

@@ -17,7 +17,13 @@
 
 import datetime
 import time
+from typing import Any, TypeVar
 
+import config
+import connector_provider
+import constants
+import datetime_util
+from msgproc_provider import msgproc
 from subsonic_connector.album_list import AlbumList
 from subsonic_connector.artist import Artist
 from subsonic_connector.artists import Artists
@@ -28,21 +34,19 @@ from subsonic_connector.response import Response
 from subsonic_connector.search_result import SearchResult
 from subsonic_connector.starred import Starred
 
-import config
-import connector_provider
-import constants
-import datetime_util
-from msgproc_provider import msgproc
+
+class RequestCacheException(Exception):
+    """Raised when an expected cached value is missing."""
 
 
 class CachedResponse:
-    last_response_obj: Response = None
-    last_response_time: datetime.datetime = None
+    last_response_obj: Response[Any] | None = None
+    last_response_time: datetime.datetime | None = None
 
 
 class CachedArtistList:
-    last_Artist_List: list[Artist] = None
-    last_response_time: datetime.datetime = None
+    last_Artist_List: list[Artist] | None = None
+    last_response_time: datetime.datetime | None = None
 
 
 cached_response_artists: CachedResponse = CachedResponse()
@@ -55,8 +59,16 @@ cached_response_newest: CachedResponse = CachedResponse()
 
 cached_all_artist_list: CachedArtistList = CachedArtistList()
 
+_T = TypeVar("_T")
 
-def __is_older_than(date_time: datetime.datetime, delta_sec: int) -> bool:
+
+def __cached_or_raise(value: _T | None) -> _T:
+    if value is None:
+        raise RequestCacheException("expected a cached value, found None")
+    return value
+
+
+def __is_older_than(date_time: datetime.datetime | None, delta_sec: int) -> bool:
     if date_time is None:
         return True
     cutoff: datetime.datetime = datetime_util.now() - datetime.timedelta(seconds=delta_sec)
@@ -83,7 +95,7 @@ def __cached_response_is_expired(cached: CachedResponse, delta_sec: int) -> bool
                 delta_sec))
 
 
-def get_playlists() -> Response[Artists]:
+def get_playlists() -> Response[Playlists]:
     global cached_playlists
     if __cached_response_is_expired(
             cached=cached_playlists,
@@ -97,7 +109,7 @@ def get_playlists() -> Response[Artists]:
         cached_playlists.last_response_time = datetime_util.now()
         return res
     else:
-        return cached_playlists.last_response_obj
+        return __cached_or_raise(cached_playlists.last_response_obj)
 
 
 def get_starred() -> Response[Starred]:
@@ -120,7 +132,7 @@ def get_starred() -> Response[Starred]:
     else:
         if verbose:
             msgproc.log("request_cache.get_starred is using cached data")
-        return cached_starred.last_response_obj
+        return __cached_or_raise(cached_starred.last_response_obj)
 
 
 def get_all_artists() -> list[Artist]:
@@ -135,7 +147,7 @@ def get_all_artists() -> list[Artist]:
         cached_all_artist_list.last_response_time = datetime_util.now()
         return all_artists
     else:
-        return cached_all_artist_list.last_Artist_List
+        return __cached_or_raise(cached_all_artist_list.last_Artist_List)
 
 
 def _load_all_artists() -> list[Artist]:
@@ -177,7 +189,7 @@ def get_artists() -> Response[Artists]:
         msgproc.log("subsonic_util.get_artists artists have been loaded.")
         return res
     else:
-        return cached_response_artists.last_response_obj
+        return __cached_or_raise(cached_response_artists.last_response_obj)
 
 
 def get_random_album_list(
@@ -226,7 +238,7 @@ def get_random_album_list(
         else:
             # use cached!
             msgproc.log(f"subsonic_util.get_random_album_list returning first [{config.get_items_per_page()}] using cached data.")
-            return cached_response_random_firstpage.last_response_obj
+            return __cached_or_raise(cached_response_random_firstpage.last_response_obj)
 
 
 def get_genres() -> Response[Genres]:
@@ -244,7 +256,7 @@ def get_genres() -> Response[Genres]:
         return res
     else:
         # use cached!
-        return cached_response_genres.last_response_obj
+        return __cached_or_raise(cached_response_genres.last_response_obj)
 
 
 def get_first_newest_album_list() -> Response[AlbumList]:
@@ -270,6 +282,6 @@ def get_first_newest_album_list() -> Response[AlbumList]:
     else:
         # use cached response
         # if we are here, the cached response has a list of albums
-        sz: int = len(cached_response_newest.last_response_obj.getObj().getAlbums())
+        sz: int = len(__cached_or_raise(cached_response_newest.last_response_obj).getObj().getAlbums())
         msgproc.log(f"subsonic_util.get_first_newest_album_list using cached response with [{sz}] albums")
-        return cached_response_newest.last_response_obj
+        return __cached_or_raise(cached_response_newest.last_response_obj)

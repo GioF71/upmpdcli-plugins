@@ -23,5 +23,5 @@ class ArtistIdName(NamedTuple):
 
 class ArtistIdNameCoverArt(NamedTuple):
     artist_id: str
-    artist_name: str
+    artist_name: str | None
     cover_art: str | None = None

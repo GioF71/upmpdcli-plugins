@@ -17,6 +17,7 @@
 
 
 from pathlib import Path
+from typing import Any
 
 import constants
 
@@ -46,15 +47,13 @@ def generate():
     with open(file_path, "a", encoding="utf-8") as f:
         config_param: constants.ConfigParam
         for config_param in constants.ConfigParam:
-            v: any = config_param.default_value
+            v: Any = config_param.default_value
             v_display_value: str = "<< None >>"
             if v is not None:
                 # string?
                 if isinstance(v, str) and len(v) > 0:
                     v_display_value = v
-                elif isinstance(v, bool):
-                    v_display_value = str(v)
-                elif isinstance(v, int):
+                elif isinstance(v, (bool, int)):
                     v_display_value = str(v)
             f.write(f"{config_param.key}|{config_param.description}|{v_display_value}\n")
             cnt += 1

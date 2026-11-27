@@ -13,10 +13,9 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-from subsonic_connector.connector import Connector
-
 from config import UpmpdcliSubsonicConfig
 from msgproc_provider import msgproc
+from subsonic_connector.connector import Connector
 
 msgproc.log(f"base_url/port: [{UpmpdcliSubsonicConfig().getBaseUrl()}]:[{UpmpdcliSubsonicConfig().getPort()}]")
 msgproc.log(f"server_path: [{UpmpdcliSubsonicConfig().getServerPath()}]")

@@ -14,7 +14,6 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import cmdtalkplugin
-
 import config
 import constants
 import datetime_util

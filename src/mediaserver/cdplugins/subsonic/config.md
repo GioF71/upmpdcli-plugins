@@ -42,8 +42,9 @@ dumpactiononmbalbumcache|Show actions on album cache in logs|False
 dumpalbumgenre|Show album genre in logs|False
 setclasstoalbumfornavigablealbum|Force the navigable album to have the album class|False
 dumpalbumsortabledate|Show what is used for sorting by date in logs|False
-showpathsinalbum|Show album path in logs|False
+showalbumpathsinlog|Show album path in logs|False
 showartistid|Show artist id in artist|False
+searchlimit|Max items to show when searching|50
 artistsearchlimit|Max artists to show when searching|50
 albumsearchlimit|Max albums to show when searching|50
 songsearchlimit|Max songs to show when searching|100
@@ -52,7 +53,7 @@ maxadditionalartists|Max additional artists shown without creating a dedicated e
 maxartistsperpage|Artists per page|20
 maxadditionalalbumartistsperpage|Max number of additional artists per page|10
 dumpstreamingproperties|Dump streaming properties to log|False
-appendcodecstoalbum|Show codec in album|True
+appendcodecstoalbum|Show codec in album|False
 appendrolestoartist|Append roles to artist|False
 transcodecodec|Transcode codec to use|<< None >>
 transcodemaxbitrate|Max bitrate to be used when transcoding|<< None >>
@@ -84,6 +85,7 @@ enabletrackintermediateurl|Create intermediate track URLs that will be processed
 enablecoverartintermediateurl|Create intermediate cover art URLs that will be processed by the trackuri method|True
 enablerandomid|Generate a random id on each identifier entry, might be useful with Linn Kazoo as this will defeat its excessive caching|False
 preloadmaxdeltasec|Preload data only if oldest update is before current time minus this delta|3600
+preloadintervalsec|Interval in seconds between preload iterations|10800
 preloadverboselogging|Verbose logging while preloading|False
 preloadartists|Preload artists at plugin startup time|True
 preloadalbums|Preload albums at plugin startup time, requires preloadartists|True
@@ -109,6 +111,13 @@ stripversionfromtitle|Strip album version from title|True
 musicfolderid|Filter using the specified music folder id|<< None >>
 allowartistduplicatealbumtitle|Add an entry which will display albums with the same title, if any|True
 allowartistduplicatealbumtitleversion|Add an entry which will display albums with the same title and version, if any|True
-enablealbumpropertykeylabelinitial|Enable the album property key label initial|False
+enablealbumpropertykeylabelinitialf1|Enable the album property key label initial|False
+enablealbumpropertykeylabelinitialf2|Enable the album property key label initial (first two)|False
+enablealbumpropertykeylabelinitialf3|Enable the album property key label initial (first three)|False
 enablealbumpropertykeyhascoverart|Enable the album property key 'Has Cover Art'|False
 enablealbumpropertykeyhasmusicbrainz|Enable the album property key 'Has MusicBrainz'|False
+preloadsearchsize|Search count, defaults to the maximum allowed by api [500]|500
+preloadyieldmillisec|How much to wait in order to allow the main thread and avoid those 'locked database' errors|5
+mappingfilegroupings|Use a custom mapping file for groupings|<< None >>
+mappingfilegenres|Use a custom mapping file for genres|<< None >>
+mappingfilelabels|Use a custom mapping file for record labels|<< None >>

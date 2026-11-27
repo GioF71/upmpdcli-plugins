@@ -24,23 +24,47 @@ from metadata_model import SongMetadataModel
 class SongMetadata(Metadata):
 
     def get_value(self, song_metadata_model: SongMetadataModel) -> Any | None:
-        return self._get(song_metadata_model.column_name)
+        return self._get(song_metadata_model.column_name.value)
 
     def set_value(self, song_metadata_model: SongMetadataModel, value: Any):
-        return self._set(song_metadata_model.column_name, value)
+        return self._set(song_metadata_model.column_name.value, value)
 
     @property
     def song_id(self) -> str:
-        return self.get_value(SongMetadataModel.SONG_ID)
+        return self._get_mandatory_value(SongMetadataModel.SONG_ID.column_name.value)
 
     @property
     def album_id(self) -> str:
-        return self.get_value(SongMetadataModel.SONG_ALBUM_ID)
+        return self._get_mandatory_value(SongMetadataModel.SONG_ALBUM_ID.column_name.value)
 
     @property
-    def created_timestamp(self) -> datetime.datetime:
+    def song_bit_depth(self) -> int | None:
+        return self.get_value(SongMetadataModel.SONG_BITDEPTH)
+
+    @property
+    def song_sampling_rate(self) -> int | None:
+        return self.get_value(SongMetadataModel.SONG_SAMPLING_RATE)
+
+    @property
+    def song_duration(self) -> int | None:
+        return self.get_value(SongMetadataModel.SONG_DURATION)
+
+    @property
+    def song_suffix(self) -> str:
+        return self._get_mandatory_value(SongMetadataModel.SONG_SUFFIX.column_name.value)
+
+    @property
+    def song_path(self) -> str:
+        return self._get_mandatory_value(SongMetadataModel.SONG_PATH.column_name.value)
+
+    @property
+    def song_bitrate(self) -> int | None:
+        return self.get_value(SongMetadataModel.SONG_BITRATE)
+
+    @property
+    def created_timestamp(self) -> datetime.datetime | None:
         return self.get_value(SongMetadataModel.CREATED_TIMESTAMP)
 
     @property
-    def updated_timestamp(self) -> datetime.datetime:
+    def updated_timestamp(self) -> datetime.datetime | None:
         return self.get_value(SongMetadataModel.UPDATED_TIMESTAMP)

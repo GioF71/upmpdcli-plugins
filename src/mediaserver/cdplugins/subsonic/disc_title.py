@@ -13,17 +13,9 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+from typing import NamedTuple
 
-class DiscTitle:
 
-    def __init__(self, disc_num: int, title: str):
-        self.__disc_num: str = disc_num
-        self.__title: str = title
-
-    @property
-    def disc_num(self) -> str:
-        return self.__disc_num
-
-    @property
-    def title(self) -> str:
-        return self.__title
+class DiscTitle(NamedTuple):
+    disc_num: int
+    title: str

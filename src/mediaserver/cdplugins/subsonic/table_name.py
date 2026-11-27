@@ -20,7 +20,6 @@ from keyvaluecaching import KeyValueTableName
 
 
 class DeletedTableName(Enum):
-
     ALBUM_COVER_ART_BY_ARTIST_V1 = "album_cover_art_by_artist_v1"
 
 

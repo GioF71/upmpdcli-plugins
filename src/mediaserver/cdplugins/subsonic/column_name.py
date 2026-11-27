@@ -115,3 +115,6 @@ class ColumnName(Enum):
     ALBUM_STARRED = "album_starred"
     ARTIST_STARRED = "artist_starred"
     ALBUM_REPLAY_GAIN = "album_replay_gain"
+    ALBUM_ARTIST_MB_ID = "album_artist_musicbrainz_id"
+    ALBUM_COMMENT = "album_comment"
+    ALBUM_GROUPING = "album_grouping"

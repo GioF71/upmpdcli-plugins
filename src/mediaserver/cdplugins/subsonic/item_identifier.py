@@ -43,7 +43,8 @@ class ItemIdentifier:
                 id.__set(k, v)
         return id
 
-    def __check_mandatory(id_dict: dict[str, Any], id_key: ItemIdentifierKey) -> Any:
+    @classmethod
+    def __check_mandatory(cls, id_dict: dict[str, Any], id_key: ItemIdentifierKey) -> Any:
         if id_key.identifier_name not in id_dict:
             raise ItemIdentifierException(f"Mandatory [{id_key.identifier_name}] missing")
         return id_dict[id_key.identifier_name]
@@ -69,10 +70,10 @@ class ItemIdentifier:
     def __has_name(self, name: str):
         return name in self.__dict
 
-    def get(self, key: ItemIdentifierKey, defaultValue: Any = None):
+    def get(self, key: ItemIdentifierKey, defaultValue: Any = None) -> str:
         return self.__get(key.identifier_name, defaultValue)
 
-    def __get(self, key_name: str, defaultValue: Any = None):
+    def __get(self, key_name: str, defaultValue: Any = None) -> str:
         return self.__dict.get(key_name, defaultValue)
 
     def set(self, key: ItemIdentifierKey, value):
@@ -89,4 +90,4 @@ class ItemIdentifier:
         return key and self.__valid_key_name(key.identifier_name)
 
     def __valid_key_name(self, key_name: str) -> bool:
-        return key_name and key_name not in self.__dict
+        return key_name is not None and len(key_name) > 0 and key_name not in self.__dict

@@ -35,8 +35,8 @@ class CacheManager:
 
     def cache_element_multi_value(self, cache_name: str, key: str, value: Any):
         cache: dict[str, Any] = self.__get_element_cache(cache_name)
-        existing: set[Any] = cache.get(key, None)
-        if not existing:
+        existing: set[Any] | None = cache.get(key, None)
+        if existing is None:
             existing = set()
             cache[key] = existing
         if value not in existing:

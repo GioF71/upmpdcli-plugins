@@ -1,5 +1,48 @@
 # Subsonic Plugin Release Notes
 
+## Release 0.10.0.rc1 (not yet released)
+
+### Important notes
+
+- Due to changes in id generation, it is recommended to purge the 'iid_codec' partition in the table kv_cache_v1. Or, you can simply delete the subsonic.db file in the plugin cache.  
+
+### List of changes
+
+- The subsonic-connector is now embedded as a few changes were needed (normal SDLC would have been too slow)
+- Tags have a description, which will be visible when using upplay
+- Metadata: avoid to display the same artist twice under distinct tags
+- AlbumMetadata now collects artist musicbrainz id during preloading
+- Persistence: use json array instead of comma separated strings for genre list in album metadata
+- Persistence: use json array instead of comma separated strings for album path in album metadata
+- Show Genres using album browsing instead of subsonic api if preloading is enabled (faster and sorted)
+- Add functionalities for remapping, currently for Genres and Groupings
+- Album Browser: support for Groupings
+- Album Browser: avoid to present a key that only has one value, then would select the exact same set of albums
+- Album Browser: allow to define which properties allow the "None" item (by code only for now)
+- Album Browser: Labels presented by occurrence count, descending
+- Album Browser: keys for album with tracks, album with duration, album with tracks and duration, album with hash of track durations
+- Albums: present "Duplicate by Title" and "Duplicate by title/version" entries only if needed
+- Albums: use cover art coming from duplicate albums for "Duplicate by Title/Version" entries
+- Navigable Album: present other albums by the same artist_id and same title (if any)
+- Search: improve search for kind `artist` using offset and count (allow empty query)
+- Preloading: now executes every `preloadintervalsec` seconds (defaults to 3 hours)
+- Preloading: preload songs considers album data again (was broken by 0.9.18)
+- Preloading: preserve album replay gain
+- Preloading: add parameter `preloadyieldmillisec`, defaults to 5 (raising it a little can help prevent some transitory 'database locked' errors)
+- Preloading: add `preloadsearchsize` configuration parameter, defaults to maximum allowed by the api (500), lowering can also help with those transitory 'database locked' errors)
+- In Artist view, avoid to present some artist by the same name if that has all the albums included in the albums by the 'main' artist (happens with composers sometimes)
+- Configuration variable APPEND_CODECS_TO_ALBUM now defaults to False
+- Metadata: add support for album/track comment
+- Metadata: add support for grouping
+- Persistence: store album comment (from song comments having the same comment over the whole album)
+- Rename dumb choice of config variable name: SHOW_PATHS_IN_ALBUM -> SHOW_ALBUM_PATHS_IN_LOG
+- Rename dumb choice of config variable key: showpathsinalbum -> showalbumpathsinlog
+- Artist view: offer album browser entries (as Album Artist, as Artist, Artist/Contributor and as Contributor if relevant)
+- Song Metadata: also collect song artist along with contributors
+- Artist View: avoid to present an Artist with same name if musicbrainz_id is different
+- Fix saving of album average bitrate
+- General code cleanup, fixes and optimizations
+
 ## Release 0.9.18
 
 - Avoid to replicate artist name when already set in 'dc:title'
@@ -110,6 +153,7 @@
 ## Release 0.9.8
 
 - Album browser: add suffix
+- Album browser: add keys for label first letter, first two, first three, disabled by default
 - Add metadata entry for Album quality (quality badge) also for Album Browser entries for "Matching Albums"
 - Remove now obsolete maintenance feature "Album without Musicbrainz"
 - Remove now obsolete maintenance feature "Album without CoverArt"

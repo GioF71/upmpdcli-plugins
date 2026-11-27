@@ -13,22 +13,10 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+from typing import NamedTuple
 
-class ArtistFromAlbum:
 
-    def __init__(self, album_id: str, artist_id: str, artist_name: str):
-        self.__album_id: str = album_id
-        self.__artist_id: str = artist_id
-        self.__artist_name: str = artist_name
-
-    @property
-    def album_id(self) -> str:
-        return self.__album_id
-
-    @property
-    def artist_id(self) -> str:
-        return self.__artist_id
-
-    @property
-    def artist_name(self) -> int:
-        return self.__artist_name
+class ArtistFromAlbum(NamedTuple):
+    album_id: str
+    artist_id: str
+    artist_name: str

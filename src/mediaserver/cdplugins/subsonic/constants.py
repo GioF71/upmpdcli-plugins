@@ -13,18 +13,16 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-from enum import Enum
-from typing import Any
+from enum import Enum, auto
+from typing import Any, NamedTuple
 
 
 class PluginConstant(Enum):
-
-    PLUGIN_RELEASE = "0.9.18"
+    PLUGIN_RELEASE = "0.10.0.rc1"
     PLUGIN_NAME = "subsonic"
 
 
 class ItemKey(Enum):
-
     BIT_DEPTH = "bitDepth"
     SAMPLING_RATE = "samplingRate"
     CHANNEL_COUNT = "channelCount"
@@ -61,10 +59,10 @@ class ItemKey(Enum):
     DISPLAY_COMPOSER = "displayComposer"
     STARRED = "starred"
     SONG_REPLAYGAIN = "replayGain"
+    GROUPINGS = "groupings"
 
 
 class DictKey(Enum):
-
     ID = "id"
     NAME = "name"
     ROLE = "role"
@@ -77,7 +75,6 @@ class DictKey(Enum):
     TITLE = "title"
 
 class ReplayGainKey(Enum):
-
     ALBUM_GAIN = "albumGain"
     TRACK_GAIN = "trackGain"
 
@@ -88,30 +85,15 @@ class AlbumEntryType(Enum):
 
 
 class Defaults(Enum):
-
     SUBSONIC_API_MAX_RETURN_SIZE = 500  # API Hard Limit
     FALLBACK_TRANSCODE_CODEC = "ogg"
 
 
 # we should remove the Defaults enumerated and converge to this new enumerated
-class _ConfigParamData:
-
-    def __init__(self, key: str, default_value: Any, description: str):
-        self.__key: str = key
-        self.__default_value: Any = default_value
-        self.__description: str = description
-
-    @property
-    def key(self) -> str:
-        return self.__key
-
-    @property
-    def default_value(self) -> Any:
-        return self.__default_value
-
-    @property
-    def description(self) -> str:
-        return self.__description
+class _ConfigParamData(NamedTuple):
+    key: str
+    default_value: Any
+    description: str
 
 
 class MiscConstant(Enum):
@@ -119,7 +101,6 @@ class MiscConstant(Enum):
 
 
 class ConfigParam(Enum):
-
     ALLOW_GENRE_IN_ALBUM_CONTAINER = _ConfigParamData(
         "allowgenreinalbumcontainer",
         default_value=False,
@@ -266,8 +247,8 @@ class ConfigParam(Enum):
         "dumpalbumsortabledate",
         default_value=False,
         description="Show what is used for sorting by date in logs")
-    SHOW_PATHS_IN_ALBUM = _ConfigParamData(
-        "showpathsinalbum",
+    SHOW_ALBUM_PATHS_IN_LOG = _ConfigParamData(
+        "showalbumpathsinlog",
         default_value=False,
         description="Show album path in logs")
     SHOW_ARTIST_ID = _ConfigParamData(
@@ -275,6 +256,10 @@ class ConfigParam(Enum):
         default_value=False,
         description="Show artist id in artist")
 
+    SEARCH_LIMIT = _ConfigParamData(
+        "searchlimit",
+        default_value=50,
+        description="Max items to show when searching")
     ARTIST_SEARCH_LIMIT = _ConfigParamData(
         "artistsearchlimit",
         default_value=50,
@@ -310,7 +295,7 @@ class ConfigParam(Enum):
         description="Dump streaming properties to log")
     APPEND_CODECS_TO_ALBUM = _ConfigParamData(
         "appendcodecstoalbum",
-        default_value=True,
+        default_value=False,
         description="Show codec in album")
     APPEND_ROLES_TO_ARTIST = _ConfigParamData(
         "appendrolestoartist",
@@ -459,6 +444,11 @@ class ConfigParam(Enum):
         default_value=3600,
         description=("Preload data only if oldest update is before current time minus this delta"))
 
+    PRELOAD_INTERVAL_SEC = _ConfigParamData(
+        "preloadintervalsec",
+        default_value=3 * 3600,
+        description=("Interval in seconds between preload iterations"))
+
     PRELOAD_VERBOSE_LOGGING = _ConfigParamData(
         key="preloadverboselogging",
         default_value=False,
@@ -591,10 +581,20 @@ class ConfigParam(Enum):
         default_value=True,
         description=("Add an entry which will display albums with the same title and version, if any"))
 
-    ENABLE_ALBUM_PROPERTY_KEY_LABEL_INITIAL = _ConfigParamData(
-        "enablealbumpropertykeylabelinitial",
+    ENABLE_ALBUM_PROPERTY_KEY_LABEL_INITIAL_F1 = _ConfigParamData(
+        "enablealbumpropertykeylabelinitialf1",
         default_value=False,
         description=("Enable the album property key label initial"))
+
+    ENABLE_ALBUM_PROPERTY_KEY_LABEL_INITIAL_F2 = _ConfigParamData(
+        "enablealbumpropertykeylabelinitialf2",
+        default_value=False,
+        description=("Enable the album property key label initial (first two)"))
+
+    ENABLE_ALBUM_PROPERTY_KEY_LABEL_INITIAL_F3 = _ConfigParamData(
+        "enablealbumpropertykeylabelinitialf3",
+        default_value=False,
+        description=("Enable the album property key label initial (first three)"))
 
     ENABLE_ALBUM_PROPERTY_KEY_HAS_COVER_ART = _ConfigParamData(
         "enablealbumpropertykeyhascoverart",
@@ -605,6 +605,33 @@ class ConfigParam(Enum):
         "enablealbumpropertykeyhasmusicbrainz",
         default_value=False,
         description=("Enable the album property key 'Has MusicBrainz'"))
+
+    PRELOAD_SEARCH_SIZE = _ConfigParamData(
+        "preloadsearchsize",
+        default_value=Defaults.SUBSONIC_API_MAX_RETURN_SIZE.value,
+        description=("Search count, defaults to the maximum "
+                     f"allowed by api [{Defaults.SUBSONIC_API_MAX_RETURN_SIZE.value}]"))
+
+    PRELOAD_YIELD_MILLISEC = _ConfigParamData(
+        "preloadyieldmillisec",
+        default_value=5,
+        description=("How much to wait in order to allow the main thread "
+                     "and avoid those 'locked database' errors"))
+
+    MAPPING_FILE_GROUPINGS = _ConfigParamData(
+        "mappingfilegroupings",
+        default_value=None,
+        description=("Use a custom mapping file for groupings"))
+
+    MAPPING_FILE_GENRES = _ConfigParamData(
+        "mappingfilegenres",
+        default_value=None,
+        description=("Use a custom mapping file for genres"))
+
+    MAPPING_FILE_LABELS = _ConfigParamData(
+        "mappingfilelabels",
+        default_value=None,
+        description=("Use a custom mapping file for record labels"))
 
     @property
     def key(self) -> str:
@@ -621,35 +648,18 @@ class ConfigParam(Enum):
 
 config_param_dict: dict[str, ConfigParam] = {param.key: param for param in ConfigParam}
 
-class _TranscodingInfoData:
 
-    def __init__(
-            self,
-            codec: str,
-            default_bitrate: int,
-            default_bitdepth: int | None= None):
-        self.__codec: str = codec
-        self.__default_bitrate: int = default_bitrate
-        self.__default_bitdepth: int = default_bitdepth
-
-    @property
-    def codec(self) -> str:
-        return self.__codec
-
-    @property
-    def default_bitrate(self) -> int:
-        return self.__default_bitrate
-
-    @property
-    def default_bitdepth(self) -> int:
-        return self.__default_bitdepth
+class _TranscodingInfoData(NamedTuple):
+    codec: str
+    default_bitrate: int
+    default_bitdepth: int
 
 
 class TranscodingInfo(Enum):
     OPUS = _TranscodingInfoData(codec="opus", default_bitrate=512, default_bitdepth=0)
     OGG = _TranscodingInfoData(codec="ogg", default_bitrate=500, default_bitdepth=0)
     MP3 = _TranscodingInfoData(codec="mp3", default_bitrate=320, default_bitdepth=0)
-    FLAC = _TranscodingInfoData(codec="flac", default_bitrate=None, default_bitdepth=16)
+    FLAC = _TranscodingInfoData(codec="flac", default_bitrate=0, default_bitdepth=16)
 
     @property
     def codec(self) -> str:
@@ -674,12 +684,12 @@ def __get_transcoding_information_by_codec(codec: str) -> TranscodingInfo | None
 
 
 def get_default_bitrate_by_codec(codec: str) -> int | None:
-    info: TranscodingInfo = __get_transcoding_information_by_codec(codec=codec)
+    info: TranscodingInfo | None = __get_transcoding_information_by_codec(codec=codec)
     return info.default_bitrate if info else None
 
 
 def get_default_bitdepth_by_codec(codec: str) -> int | None:
-    info: TranscodingInfo = __get_transcoding_information_by_codec(codec=codec)
+    info: TranscodingInfo | None = __get_transcoding_information_by_codec(codec=codec)
     return info.default_bitdepth if info else None
 
 
@@ -705,27 +715,17 @@ class MediaType(Enum):
     ALBUM = ThingName.ALBUM.value
 
 
-class NameTranslatorData:
-
-    def __init__(self, name_key: str, display_name: str):
-        self.__name_key: str = name_key
-        self.__display_name: str = display_name
-
-    @property
-    def name_key(self) -> str:
-        return self.__name_key
-
-    @property
-    def display_name(self) -> str:
-        return self.__display_name
+class _NameTranslatorData(NamedTuple):
+    name_key: str
+    display_name: str
 
 
 class NameTranslator(Enum):
-    ARTIST = NameTranslatorData(ThingName.ARTIST.value, "Artist")
-    ALBUM_ARTIST = NameTranslatorData(ThingName.ALBUM_ARTIST.value, "Album Artist")
-    PERFORMER = NameTranslatorData(ThingName.PERFORMER.value, "Performer")
-    CONDUCTOR = NameTranslatorData(ThingName.CONDUCTOR.value, "Conductor")
-    COMPOSER = NameTranslatorData(ThingName.COMPOSER.value, "Composer")
+    ARTIST = _NameTranslatorData(ThingName.ARTIST.value, "Artist")
+    ALBUM_ARTIST = _NameTranslatorData(ThingName.ALBUM_ARTIST.value, "Album Artist")
+    PERFORMER = _NameTranslatorData(ThingName.PERFORMER.value, "Performer")
+    CONDUCTOR = _NameTranslatorData(ThingName.CONDUCTOR.value, "Conductor")
+    COMPOSER = _NameTranslatorData(ThingName.COMPOSER.value, "Composer")
 
     @property
     def name_key(self) -> str:
@@ -736,29 +736,15 @@ class NameTranslator(Enum):
         return self.value.display_name
 
 
-class _ExplicitStatusData:
-
-    def __init__(self, tag_value: str, display_value: str, display_value_long: str):
-        self.__tag_value: str = tag_value
-        self.__display_value: str = display_value
-        self.__display_value_long: str = display_value_long
-
-    @property
-    def tag_value(self) -> str:
-        return self.__tag_value
-
-    @property
-    def display_value(self) -> str:
-        return self.__display_value
-
-    @property
-    def display_value_long(self) -> str:
-        return self.__display_value_long
+class _ExplicitStatusData(NamedTuple):
+    tag_value: str
+    display_value: str
+    display_value_long: str
 
 
-class ExplicitDiplayMode:
-    SHORT = 1
-    LONG = 2
+class ExplicitDisplayMode(Enum):
+    SHORT = auto()
+    LONG = auto()
 
 
 class ExplicitStatus(Enum):
@@ -796,16 +782,20 @@ class Separator:
 class _SupportedImageTypeData:
 
     def __init__(self, extension_list: list[str], content_type_list: list[str]):
-        self.__extension_list: list[str] = extension_list
-        self.__content_type_list: list[str] = content_type_list
+        if not extension_list:
+            raise ValueError("extension_list must not be empty")
+        if not content_type_list:
+            raise ValueError("content_type_list must not be empty")
+        self._extension_list: list[str] = [x for x in extension_list]
+        self._content_type_list: list[str] = [x for x in content_type_list]
 
     @property
     def extension_list(self) -> list[str]:
-        return self.__extension_list
+        return self._extension_list
 
     @property
     def content_type_list(self) -> list[str]:
-        return self.__content_type_list
+        return self._content_type_list
 
 
 class SupportedImageType(Enum):
@@ -814,11 +804,11 @@ class SupportedImageType(Enum):
 
     @property
     def extension_list(self) -> list[str]:
-        return self.value.extension_list
+        return list(self.value.extension_list)
 
     @property
     def content_type_list(self) -> list[str]:
-        return self.value.content_type_list
+        return list(self.value.content_type_list)
 
 
 class MaxLength(Enum):

@@ -17,9 +17,6 @@ import sqlite3
 import time
 from typing import Any
 
-from subsonic_connector.album import Album
-from subsonic_connector.song import Song
-
 import cache_manager_provider
 import cache_type
 import config
@@ -29,9 +26,11 @@ import subsonic_util
 from album_metadata import AlbumMetadata
 from album_property_key import AlbumPropertyKey
 from artist_from_album import ArtistFromAlbum
-from metadata_model import AlbumMetadataModel, SongMetadataModel
+from metadata_model import SongMetadataModel
 from msgproc_provider import msgproc
 from song_data_structures import SongArtist, SongArtistType, SongContributor
+from subsonic_connector.album import Album
+from subsonic_connector.song import Song
 from table_name import TableName
 
 
@@ -50,12 +49,12 @@ def on_album(
         msgproc.log(f"on_album {msg}")
     start: float = time.time()
     connection: sqlite3.Connection = persistence.get_working_connection()
-    md: AlbumMetadata = None
+    md: AlbumMetadata | None = None
     try:
         md = __on_album(album=album, album_metadata=album_metadata, connection=connection)
-    except CacheActionException as ex:
+    except Exception as ex:  # noqa: BLE001
         msgproc_log(f"failed due to [{type(ex)}] [{ex}]")
-        connection.close()
+    connection.close()
     elapsed: float = time.time() - start
     if config.get_verbose_logging():
         msgproc_log(f"for album_id [{album.getId()}] executed in [{elapsed:.3f}]")
@@ -73,14 +72,8 @@ def __on_album(
         return None
     verbose: bool = config.get_verbose_logging()
     the_connection: sqlite3.Connection = persistence.get_working_connection(connection)
-    if not album_metadata:
-        album_metadata = persistence.get_album_metadata(album_id=album.getId())
-    # keep track of currently calculated values
-    # so we don't lose them if the provided album does not have songs available
-    # that happens when the album comes from a list of albums
-    album_quality_badge: str = album_metadata.quality_badge if album_metadata else None
-    track_quality_summary: str = album_metadata.get_value(AlbumMetadataModel.ALBUM_TRACK_QUALITY_SUMMARY) if album_metadata else None
-    album_path_joined: str = album_metadata.get_value(AlbumMetadataModel.ALBUM_PATH) if album_metadata else None
+    # reload album metadata if not provided
+    album_metadata = persistence.get_album_metadata(album_id=album.getId()) if album_metadata is None else album_metadata
     song_list: list[Song] = album.getSongs()
     song_count: int = len(song_list) if song_list else 0
     if verbose:
@@ -97,18 +90,19 @@ def __on_album(
     save_result: tuple[AlbumMetadata, persistence.SaveMode] = persistence.save_album_metadata(
         album_metadata=metadata_converter.build_album_metadata(
             album=album,
-            current_metadata=album_metadata,
-            quality_badge=album_quality_badge,
-            track_quality_summary=track_quality_summary,
-            album_path=album_path_joined),
+            current_metadata=album_metadata),
         context="__on_album",
         connection=the_connection,
         do_commit=False)
-    enabled_album_property_key_list: list[AlbumPropertyKey] = config.get_enabled_album_property_key_list()
+    # update album_metadata with saved
+    album_metadata = save_result[0]
+    msgproc.log(f"album_id [{album.getId()}] avg bitrate [{album_metadata.album_average_bitrate}]")
     # save properties
-    album_properties: dict[str, list[Any]] = subsonic_util.build_album_properties(album=album)
-    # filter.
-    album_properties = {k: v for k, v in album_properties.items() if k in [x.property_key for x in enabled_album_property_key_list]}
+    album_properties: dict[str, list[Any]] = subsonic_util.build_album_properties(
+        album=album,
+        album_metadata=album_metadata)
+    # filter item keys against the AlbumPropertyKey enumerated
+    album_properties = {k: v for k, v in album_properties.items() if k in [x.property_key for x in AlbumPropertyKey]}
     # we delete all existing properties if we have an album with tracks (so not coming from album lists)
     delete_all: bool = song_count > 0
     persistence.save_album_properties(
@@ -134,7 +128,9 @@ def __on_album(
     # msgproc_log("update_album_genres")
     persistence.update_album_genres(
         album_id=album.getId(),
-        album_genres=subsonic_util.get_genres_from_album(album=album),
+        album_genres=subsonic_util.get_album_genres(
+            album=album,
+            album_metadata=album_metadata),
         connection=the_connection,
         do_commit=False)
     # msgproc_log("update_album_record_labels")
@@ -152,7 +148,7 @@ def __on_album(
     # msgproc_log("update_album_release_types")
     persistence.update_album_release_types(
         album_id=album.getId(),
-        album_release_types=subsonic_util.get_album_release_types(album=album).types,
+        album_release_types=subsonic_util.get_album_release_types(album=album, print_function=None).types,
         connection=the_connection,
         do_commit=False)
     if verbose:
