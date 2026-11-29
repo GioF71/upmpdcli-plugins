@@ -84,7 +84,7 @@ logintermediateurl|Display the intermediate track urls|False
 enabletrackintermediateurl|Create intermediate track URLs that will be processed by the trackuri method|True
 enablecoverartintermediateurl|Create intermediate cover art URLs that will be processed by the trackuri method|True
 enablerandomid|Generate a random id on each identifier entry, might be useful with Linn Kazoo as this will defeat its excessive caching|False
-preloadmaxdeltasec|Preload data only if oldest update is before current time minus this delta|3600
+preloadmaxdeltasec|Preload data only if oldest update is before current time minus this delta|0
 preloadintervalsec|Interval in seconds between preload iterations|10800
 preloadverboselogging|Verbose logging while preloading|False
 preloadartists|Preload artists at plugin startup time|True
@@ -114,9 +114,10 @@ allowartistduplicatealbumtitleversion|Add an entry which will display albums wit
 enablealbumpropertykeylabelinitialf1|Enable the album property key label initial|False
 enablealbumpropertykeylabelinitialf2|Enable the album property key label initial (first two)|False
 enablealbumpropertykeylabelinitialf3|Enable the album property key label initial (first three)|False
-enablealbumpropertykeyhascoverart|Enable the album property key 'Has Cover Art'|False
-enablealbumpropertykeyhasmusicbrainz|Enable the album property key 'Has MusicBrainz'|False
-preloadsearchsize|Search count, defaults to the maximum allowed by api [500]|500
+enablealbumpropertykeyhascoverart|Enable the album property key 'Has Cover Art'|True
+enablealbumpropertykeyhasmusicbrainz|Enable the album property key 'Has MusicBrainz'|True
+preloadsearchsize|Search count during preload, defaults to the 100|500
+preloadlogeverynsearches|How often we want a feedback of what's loading|5
 preloadyieldmillisec|How much to wait in order to allow the main thread and avoid those 'locked database' errors|5
 mappingfilegroupings|Use a custom mapping file for groupings|<< None >>
 mappingfilegenres|Use a custom mapping file for genres|<< None >>

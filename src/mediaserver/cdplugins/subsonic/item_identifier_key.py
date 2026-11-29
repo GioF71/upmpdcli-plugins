@@ -32,6 +32,7 @@ class ItemIdentifierKey(Enum):
     THING_NAME = auto()
     THING_VALUE = auto()
     GENRE_NAME = auto()
+    # unused
     PAGE_NUMBER = auto()
     ALBUM_ID = auto()
     OFFSET = auto()

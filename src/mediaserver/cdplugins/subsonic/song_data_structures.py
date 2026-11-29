@@ -55,12 +55,12 @@ class SongContributor:
             self,
             song_id: str,
             role: str,
-            sub_role: str,
+            sub_role: str | None,
             artist_id: str,
             artist_name: str):
         self.__song_id: str = song_id
         self.__role: str = role
-        self.__sub_role: str = sub_role
+        self.__sub_role: str | None = sub_role
         self.__artist: ArtistIdName = ArtistIdName(
             artist_id=artist_id,
             artist_name=artist_name)
@@ -74,7 +74,7 @@ class SongContributor:
         return self.__role
 
     @property
-    def sub_role(self) -> str:
+    def sub_role(self) -> str | None:
         return self.__sub_role
 
     @property

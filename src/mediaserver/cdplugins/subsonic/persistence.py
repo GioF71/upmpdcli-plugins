@@ -538,70 +538,19 @@ class ArtistEntry:
         return self.__artist_cover_art
 
 
-class ArtistRoleEntry:
-
-    def __init__(
-            self,
-            artist_role: str,
-            random_artist_id: str,
-            random_artist_name: str,
-            random_artist_cover_art: str):
-        self.__artist_role: str = artist_role
-        self.__random_artist_id: str = random_artist_id
-        self.__random_artist_name: str = random_artist_name
-        self.__random_artist_cover_art: str = random_artist_cover_art
-
-    @property
-    def artist_role(self) -> str:
-        return self.__artist_role
-
-    @property
-    def random_artist_id(self) -> str:
-        return self.__random_artist_id
-
-    @property
-    def random_artist_name(self) -> str:
-        return self.__random_artist_name
-
-    @property
-    def random_artist_cover_art(self) -> str:
-        return self.__random_artist_cover_art
+class ArtistRoleEntry(NamedTuple):
+    artist_role: str
+    random_artist_id: str
+    random_artist_name: str
+    random_artist_cover_art: str | None
 
 
-class ArtistRoleInitialEntry:
-
-    def __init__(
-            self,
-            artist_role: str,
-            artist_initial: str,
-            random_artist_id: str,
-            random_artist_name: str,
-            random_artist_cover_art: str):
-        self.__artist_role: str = artist_role
-        self.__artist_initial: str = artist_initial
-        self.__random_artist_id: str = random_artist_id
-        self.__random_artist_name: str = random_artist_name
-        self.__random_artist_cover_art: str = random_artist_cover_art
-
-    @property
-    def artist_role(self) -> str:
-        return self.__artist_role
-
-    @property
-    def artist_initial(self) -> str:
-        return self.__artist_initial
-
-    @property
-    def random_artist_id(self) -> str:
-        return self.__random_artist_id
-
-    @property
-    def random_artist_name(self) -> str:
-        return self.__random_artist_name
-
-    @property
-    def random_artist_cover_art(self) -> str:
-        return self.__random_artist_cover_art
+class ArtistRoleInitialEntry(NamedTuple):
+    artist_role: str
+    artist_initial: str
+    random_artist_id: str
+    random_artist_name: str
+    random_artist_cover_art: str | None
 
 
 def get_artist_roles(connection: sqlite3.Connection | None = None) -> list[ArtistRoleEntry]:
@@ -2019,7 +1968,7 @@ def save_song_contributor(
         album_id: str,
         song_artist_id: str,
         artist_role: str,
-        artist_sub_role: str,
+        artist_sub_role: str | None,
         connection: sqlite3.Connection | None = None,
         do_commit: bool = True) -> int:
     the_connection: sqlite3.Connection = connection if connection is not None else __get_connection()
@@ -3240,7 +3189,7 @@ def get_album_property_values(
             {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}
     """
     sql: str = sql_initial + sql_intermediate + sql_final
-    parameters: list[str] = []
+    parameters: list[str | None] = []
     curr: AlbumPropertyKeyValue
     for curr in condition_list if condition_list else []:
         parameters.extend([curr.key, curr.value])
@@ -3447,6 +3396,10 @@ def __store_db_version(version: str):
         connection.commit()
         connection.close()
     msgproc.log(f"Db version correctly set to [{version}]")
+
+
+def do_migration_76():
+    purge_id_cache()
 
 
 def do_migration_75():
@@ -4596,7 +4549,11 @@ def __init():
                     applies_on=75,
                     migration_name=(f"Altering table {TableName.ALBUM_METADATA_V1.value} "
                                     f"adding {AlbumMetadataModel.ALBUM_GROUPING.column_name.value}"),
-                    migration_function=do_migration_75)]
+                    migration_function=do_migration_75),
+        __create_migration(
+                    applies_on=76,
+                    migration_name=("Purge id cache due to changes in ItemIdentifierKey"),
+                    migration_function=do_migration_76)]
     current_migration: Migration
     migration_counter: int
     for migration_counter, current_migration in enumerate(migrations):

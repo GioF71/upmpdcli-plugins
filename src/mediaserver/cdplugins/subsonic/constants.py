@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 
 
 class PluginConstant(Enum):
-    PLUGIN_RELEASE = "0.10.0.rc1"
+    PLUGIN_RELEASE = "0.10.0.rc2"
     PLUGIN_NAME = "subsonic"
 
 
@@ -439,9 +439,10 @@ class ConfigParam(Enum):
                      "might be useful with Linn Kazoo as this will "
                      "defeat its excessive caching"))
 
+    # TODO maybe remove this?
     PRELOAD_MAX_DELTA_SEC = _ConfigParamData(
         key="preloadmaxdeltasec",
-        default_value=3600,
+        default_value=0,
         description=("Preload data only if oldest update is before current time minus this delta"))
 
     PRELOAD_INTERVAL_SEC = _ConfigParamData(
@@ -454,16 +455,19 @@ class ConfigParam(Enum):
         default_value=False,
         description=("Verbose logging while preloading"))
 
+    # TODO maybe remove this? (should be mandatory)
     PRELOAD_ARTISTS = _ConfigParamData(
         key="preloadartists",
         default_value=True,
         description=("Preload artists at plugin startup time"))
 
+    # TODO maybe remove this? (should be mandatory)
     PRELOAD_ALBUMS = _ConfigParamData(
         key="preloadalbums",
         default_value=True,
         description=("Preload albums at plugin startup time, requires preloadartists"))
 
+    # TODO maybe remove this? (should be mandatory)
     PRELOAD_SONGS = _ConfigParamData(
         key="preloadsongs",
         default_value=True,
@@ -598,19 +602,23 @@ class ConfigParam(Enum):
 
     ENABLE_ALBUM_PROPERTY_KEY_HAS_COVER_ART = _ConfigParamData(
         "enablealbumpropertykeyhascoverart",
-        default_value=False,
+        default_value=True,
         description=("Enable the album property key 'Has Cover Art'"))
 
     ENABLE_ALBUM_PROPERTY_KEY_HAS_MUSICBRAINZ = _ConfigParamData(
         "enablealbumpropertykeyhasmusicbrainz",
-        default_value=False,
+        default_value=True,
         description=("Enable the album property key 'Has MusicBrainz'"))
 
     PRELOAD_SEARCH_SIZE = _ConfigParamData(
         "preloadsearchsize",
         default_value=Defaults.SUBSONIC_API_MAX_RETURN_SIZE.value,
-        description=("Search count, defaults to the maximum "
-                     f"allowed by api [{Defaults.SUBSONIC_API_MAX_RETURN_SIZE.value}]"))
+        description=("Search count during preload, defaults to the 100"))
+
+    PRELOAD_LOG_EVERY_N_SEARCHES = _ConfigParamData(
+        "preloadlogeverynsearches",
+        default_value=5,
+        description=("How often we want a feedback of what's loading"))
 
     PRELOAD_YIELD_MILLISEC = _ConfigParamData(
         "preloadyieldmillisec",

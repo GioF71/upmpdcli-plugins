@@ -1,10 +1,10 @@
 # Subsonic Plugin Release Notes
 
-## Release 0.10.0.rc1 (not yet released)
+## Release 0.10.0.rc2 (not yet released)
 
 ### Important notes
 
-- Due to changes in id generation, it is recommended to purge the 'iid_codec' partition in the table kv_cache_v1. Or, you can simply delete the subsonic.db file in the plugin cache.  
+- Due to changes in id generation, an automatic migration purges the 'iid_codec' partition in the table kv_cache_v1. As a consequence, you can get an transitory error if you resume navigation after a server restart, but typical only happens when using upplay as the control point AFAIK, as the others will just drop a disappearing (restarting) server.
 
 ### List of changes
 
@@ -28,8 +28,9 @@
 - Preloading: now executes every `preloadintervalsec` seconds (defaults to 3 hours)
 - Preloading: preload songs considers album data again (was broken by 0.9.18)
 - Preloading: preserve album replay gain
-- Preloading: add parameter `preloadyieldmillisec`, defaults to 5 (raising it a little can help prevent some transitory 'database locked' errors)
-- Preloading: add `preloadsearchsize` configuration parameter, defaults to maximum allowed by the api (500), lowering can also help with those transitory 'database locked' errors)
+- Preloading: add parameter `preloadyieldmillisec`, defaults to 5 (a higher value can help preventing some transitory 'database locked' errors)
+- Preloading: add `preloadsearchsize` configuration parameter, defaults to 100 (a low value can help with those transitory 'database locked' errors)
+- Preloading: add `preloadlogeverynsearches` to reduce logging, e.g. if `preloadsearchsize` is 100 and preloadlogeverynsearches is 5, we get logs every 500 entries
 - In Artist view, avoid to present some artist by the same name if that has all the albums included in the albums by the 'main' artist (happens with composers sometimes)
 - Configuration variable APPEND_CODECS_TO_ALBUM now defaults to False
 - Metadata: add support for album/track comment

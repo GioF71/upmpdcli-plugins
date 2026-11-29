@@ -137,8 +137,9 @@ class AlbumMetadata(Metadata):
         return self.get_value(AlbumMetadataModel.ALBUM_USER_RATING)
 
     @property
-    def album_display_artist(self) -> str | None:
-        return self.get_value(AlbumMetadataModel.ALBUM_DISPLAY_ARTIST, "")
+    def album_display_artist(self) -> str:
+        v: str | None = self.get_value(AlbumMetadataModel.ALBUM_DISPLAY_ARTIST, "")
+        return v if v else ""
 
     @property
     def album_artist_musicbrainz_id(self) -> str | None:
@@ -153,12 +154,14 @@ class AlbumMetadata(Metadata):
         return self.get_value(AlbumMetadataModel.ALBUM_TRACK_QUALITY_SUMMARY)
 
     @property
-    def album_release_date_str(self) -> str | None:
-        return self.get_value(AlbumMetadataModel.ALBUM_RELEASE_DATE_STR, "")
+    def album_release_date_str(self) -> str:
+        v: str | None = self.get_value(AlbumMetadataModel.ALBUM_RELEASE_DATE_STR, "")
+        return v if v else ""
 
     @property
-    def album_original_release_date_str(self) -> str | None:
-        return self.get_value(AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_STR, "")
+    def album_original_release_date_str(self) -> str:
+        v: str | None = self.get_value(AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_STR, "")
+        return v if v else ""
 
     @property
     def album_replay_gain(self) -> str | None:

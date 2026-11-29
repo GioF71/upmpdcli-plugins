@@ -215,9 +215,11 @@ def get_album_cover_art_uri_by_artist(artist: Artist, force_save: bool = False) 
     return get_album_cover_art_url_by_artist_id(artist_id=artist.getId())
 
 
-def get_album_cover_art_by_artist_id(artist_id: str, skip_artist_metadata_cache: bool = False) -> str | None:
+def get_album_cover_art_by_artist_id(artist_id: str | None, skip_artist_metadata_cache: bool = False) -> str | None:
     def msgproc_log(msg: str):
         msgproc.log(f"get_album_cover_art_by_artist_id {msg}")
+    if artist_id is None:
+        return None
     verbose: bool = config.get_verbose_logging()
     if verbose:
         msgproc_log(f"for [{artist_id}] skip_artist_metadata_cache [{skip_artist_metadata_cache}]")

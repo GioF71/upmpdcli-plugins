@@ -56,7 +56,10 @@ class _AlbumPropertyKeyData(NamedTuple):
     key_value_formatter: Callable[[str], str | None] | None = None
     key_sort_mode: KeySortMode = KeySortMode.SORT_NONE
     hide_none: bool = False
-    visible: bool = True
+    # generally hidden (but can be programmatically accessed, for example we do this for ARTIST_ID)
+    hidden: bool = False
+    # hidden in the initial page (the browser)
+    hidden_initially: bool = False
 
 
 class _BitDepthPropertyKeyHelper:
@@ -122,26 +125,26 @@ class AlbumPropertyValueOccurrence(NamedTuple):
     representative_album_id: str
 
 
+class _ResolutionValueAndDesc(NamedTuple):
+    value: int
+    description: str
+
 class _ResolutionPropertyKeyHelper:
 
-    _d: ClassVar[dict[str, tuple[int, str]]] = {
-            ResolutionStatus.HIRES.value: (2, "HiRes"),
-            ResolutionStatus.STD.value: (1, "Standard"),
-            ResolutionStatus.LOW.value: (0, "Low")}
+    _d: ClassVar[dict[str, _ResolutionValueAndDesc]] = {
+            ResolutionStatus.HIRES.value: _ResolutionValueAndDesc(2, "HiRes"),
+            ResolutionStatus.STD.value: _ResolutionValueAndDesc(1, "Standard"),
+            ResolutionStatus.LOW.value: _ResolutionValueAndDesc(0, "Low")}
 
-    _fallback: tuple[int, str] = _d[ResolutionStatus.LOW.value]
+    _fallback: _ResolutionValueAndDesc = _d[ResolutionStatus.LOW.value]
 
     @staticmethod
     def get_sort_value(v: str) -> int:
-        return _ResolutionPropertyKeyHelper._d.get(
-            v,
-            _ResolutionPropertyKeyHelper._fallback)[0]
+        return _ResolutionPropertyKeyHelper._d.get(v, _ResolutionPropertyKeyHelper._fallback).value
 
     @staticmethod
     def format_value(v: str) -> str:
-        return _ResolutionPropertyKeyHelper._d.get(
-            v,
-            _ResolutionPropertyKeyHelper._fallback)[1]
+        return _ResolutionPropertyKeyHelper._d.get(v, _ResolutionPropertyKeyHelper._fallback).description
 
 # gives a value to the resolution status str
 # so we can sort it more precisely
@@ -153,26 +156,27 @@ def _resolution_status_formatter(v: str) -> str | None:
     return _ResolutionPropertyKeyHelper.format_value(v)
 
 
+class _LosslessValueAndDesc(NamedTuple):
+    value: int
+    description: str
+
+
 class _LosslessPropertyKeyHelper:
 
-    _d: ClassVar[dict[str, tuple[int, str]]] = {
-            LosslessStatus.LOSSLESS.value: (2, "Lossless"),
-            LosslessStatus.MIXED.value: (1, "Mixed"),
-            LosslessStatus.LOSSY.value: (0, "Lossy")}
+    _d: ClassVar[dict[str, _LosslessValueAndDesc]] = {
+            LosslessStatus.LOSSLESS.value: _LosslessValueAndDesc(2, "Lossless"),
+            LosslessStatus.MIXED.value: _LosslessValueAndDesc(1, "Mixed"),
+            LosslessStatus.LOSSY.value: _LosslessValueAndDesc(0, "Lossy")}
 
-    _fallback: tuple[int, str] = _d[LosslessStatus.LOSSY.value]
+    _fallback: _LosslessValueAndDesc = _d[LosslessStatus.LOSSY.value]
 
     @staticmethod
     def get_sort_value(v: str) -> int:
-        return _LosslessPropertyKeyHelper._d.get(
-            v,
-            _LosslessPropertyKeyHelper._fallback)[0]
+        return _LosslessPropertyKeyHelper._d.get(v, _LosslessPropertyKeyHelper._fallback).value
 
     @staticmethod
     def format_value(v: str) -> str:
-        return _LosslessPropertyKeyHelper._d.get(
-            v,
-            _LosslessPropertyKeyHelper._fallback)[1]
+        return _LosslessPropertyKeyHelper._d.get(v, _LosslessPropertyKeyHelper._fallback).description
 
 # gives a value to the resolution status str
 # so we can sort it more precisely
@@ -199,9 +203,9 @@ class AlbumPropertyKey(Enum):
     DECADE = _AlbumPropertyKeyData(display_value="Decade")
     YEAR = _AlbumPropertyKeyData(display_value="Year")
     ALBUM_ARTIST = _AlbumPropertyKeyData(display_value="Album Artist")
-    ALBUM_ARTIST_ID = _AlbumPropertyKeyData(display_value="Album Artist (id)", visible=False)
+    ALBUM_ARTIST_ID = _AlbumPropertyKeyData(display_value="Album Artist (id)", hidden=True)
     ARTIST = _AlbumPropertyKeyData(display_value="Artist")
-    ARTIST_ID = _AlbumPropertyKeyData(display_value="Artist (id)", visible=False)
+    ARTIST_ID = _AlbumPropertyKeyData(display_value="Artist (id)", hidden=True)
     ALBUM_VERSION = _AlbumPropertyKeyData(display_value="Album Version")
     ALBUM_MB_ID = _AlbumPropertyKeyData(display_value="MusicBrainz Id")
     ALBUM_TITLE = _AlbumPropertyKeyData(display_value="Album Title")
@@ -210,16 +214,10 @@ class AlbumPropertyKey(Enum):
     ALBUM_TITLE_TRACK_COUNT_DURATION = _AlbumPropertyKeyData(display_value="Album Title [duration & tracks]")
     ALBUM_TITLE_TRACK_STRUCTURE_HASH = _AlbumPropertyKeyData(display_value="Album Title [structural hash]")
     ARTIST_CONTRIBUTOR = _AlbumPropertyKeyData(display_value="Artist/Contributor")
-    ARTIST_CONTRIBUTOR_ID = _AlbumPropertyKeyData(display_value="Artist/Contributor (id)", visible=False)
+    ARTIST_CONTRIBUTOR_ID = _AlbumPropertyKeyData(display_value="Artist/Contributor (id)", hidden=True)
     CONTRIBUTOR = _AlbumPropertyKeyData(display_value="Contributor")
-    CONTRIBUTOR_ID = _AlbumPropertyKeyData(display_value="Contributor (id)", visible=False)
+    CONTRIBUTOR_ID = _AlbumPropertyKeyData(display_value="Contributor (id)", hidden=True)
     RELEASE_TYPE = _AlbumPropertyKeyData(display_value="Release Type")
-    QUALITY_BADGE = _AlbumPropertyKeyData(
-        display_value="Quality Badge",
-        key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE)
-    SUFFIX = _AlbumPropertyKeyData(
-        display_value="Suffix",
-        key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE)
     LOSSLESS_STATUS = _AlbumPropertyKeyData(
         display_value="Compression Type",
         key_value_formatter=_lossless_status_formatter,
@@ -230,20 +228,35 @@ class AlbumPropertyKey(Enum):
         key_value_formatter=_resolution_status_formatter,
         key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE,
         key_value_sort_mapper=_resolution_status_sort_mapper)
+    QUALITY_BADGE = _AlbumPropertyKeyData(
+        display_value="Quality Badge",
+        key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE,
+        hidden_initially=True)
+    SUFFIX = _AlbumPropertyKeyData(
+        display_value="Suffix",
+        key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE,
+        hidden_initially=True)
     BIT_DEPTH = _AlbumPropertyKeyData(
         display_value="Bit Depth",
         key_value_formatter=_bit_depth_formatter,
-        key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE)
+        key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE,
+        hidden_initially=True)
     SAMPLING_RATE = _AlbumPropertyKeyData(
         display_value="Sampling Rate",
         key_value_formatter=_sampling_rate_formatter,
-        key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE)
+        key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE,
+        hidden_initially=True)
     CHANNEL_COUNT = _AlbumPropertyKeyData(
         display_value="Channel Count",
         key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE,
-        key_value_formatter=_channel_count_formatter)
-    HAS_MUSICBRAINZ = _AlbumPropertyKeyData(display_value="MusicBrainz Album Id")
-    HAS_COVER_ART = _AlbumPropertyKeyData(display_value="Cover Art")
+        key_value_formatter=_channel_count_formatter,
+        hidden_initially=True)
+    HAS_MUSICBRAINZ = _AlbumPropertyKeyData(
+        display_value="MusicBrainz Album Id",
+        hidden=True)
+    HAS_COVER_ART = _AlbumPropertyKeyData(
+        display_value="Cover Art",
+        hidden=True)
 
     @property
     def property_key(self) -> str:
@@ -279,8 +292,12 @@ class AlbumPropertyKey(Enum):
         return self.value.hide_none
 
     @property
-    def visible(self) -> bool:
-        return self.value.visible
+    def hidden(self) -> bool:
+        return self.value.hidden
+
+    @property
+    def hidden_initially(self) -> bool:
+        return self.value.hidden_initially
 
     def format_key_value(self, key_value: str) -> str | None:
         return key_value if self.value.key_value_formatter is None else self.value.key_value_formatter(key_value)
@@ -323,7 +340,7 @@ def get_album_property_key(property_key: str) -> AlbumPropertyKey | None:
 
 class AlbumPropertyKeyValue(NamedTuple):
     key: str
-    value: str
+    value: str | None
 
 
 class AlbumPropertyKeyOccurrence(NamedTuple):

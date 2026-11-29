@@ -54,6 +54,7 @@ from song_metadata import SongMetadata
 from subsonic_connector.album import Album
 from subsonic_connector.album_list import AlbumList
 from subsonic_connector.artist import Artist
+from subsonic_connector.artist_list_item import ArtistListItem
 from subsonic_connector.genre import Genre
 from subsonic_connector.list_type import ListType
 from subsonic_connector.playlist import Playlist
@@ -255,7 +256,7 @@ def genre_to_entry(
     return entry
 
 
-def maybe_append_roles(entry_name: str, artist: Artist) -> str:
+def maybe_append_roles(entry_name: str, artist: Artist | ArtistListItem) -> str:
     if config.get_config_param_as_bool(constants.ConfigParam.APPEND_ROLES_TO_ARTIST):
         artist_roles: list[str] = subsonic_util.get_artist_roles(artist=artist)
         disp: list[str] = list(map(subsonic_util.name_key_to_display, artist_roles))
@@ -266,7 +267,7 @@ def maybe_append_roles(entry_name: str, artist: Artist) -> str:
 
 def artist_to_entry(
         objid,
-        artist: Artist,
+        artist: Artist | ArtistListItem,
         entry_name: str | None = None,
         cover_art: str | None = None,
         additional_identifier_properties: dict[ItemIdentifierKey, Any] | None = None,
@@ -274,7 +275,7 @@ def artist_to_entry(
     verbose: bool = config.get_verbose_logging()
     # reload cover art if not set
     cover_art = cover_art if cover_art else subsonic_util.get_artist_cover_art(artist)
-    artist_roles: list[str] = subsonic_util.get_artist_roles(artist=artist)
+    artist_roles: list[str] = subsonic_util.get_artist_roles(artist=artist) if isinstance(artist, Artist) else []
     if verbose:
         msgproc.log(f"artist_to_entry artist [{artist.getId()}] [{artist.getName()}] -> "
                     f"roles [{artist_roles}] "

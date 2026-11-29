@@ -12,7 +12,8 @@ class ArtistListItem:
         return self.__item.getId()
 
     def getName(self) -> str:
-        return self.__item.getByName("name")
+        v: str | None = self.__item.getByName("name", "")
+        return v if v else ""
 
     def getAlbumCount(self) -> str:
         return self.__item.getByName("albumCount")

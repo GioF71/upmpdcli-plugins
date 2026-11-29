@@ -71,7 +71,7 @@ class ItemIdentifier:
         return name in self.__dict
 
     def get(self, key: ItemIdentifierKey, defaultValue: Any = None) -> str:
-        return self.__get(key.identifier_name, defaultValue)
+        return self.__get(key.identifier_name, str(defaultValue) if defaultValue is not None else "")
 
     def __get(self, key_name: str, defaultValue: Any = None) -> str:
         return self.__dict.get(key_name, defaultValue)
@@ -79,7 +79,7 @@ class ItemIdentifier:
     def set(self, key: ItemIdentifierKey, value):
         if not self.__valid_key(key):
             raise ItemIdentifierException(f"Key {key.identifier_name if key else None} already set")
-        self.__set(key.identifier_name, value)
+        self.__set(key.identifier_name, str(value) if value is not None else "")
 
     def __set(self, key_name: str, value):
         if not self.__valid_key_name(key_name):

@@ -14,6 +14,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import cmdtalkplugin
+
 import config
 import constants
 import datetime_util
@@ -28,11 +29,10 @@ class SimpleMsgProcessor(cmdtalkplugin.Processor):
         super().__init__(dispatcher)
         self.__append_timestamp: bool = config.get_config_param_as_bool(constants.ConfigParam.LOG_WITH_TIMESTAMP)
 
-    def log(self, s):
+    def log(self, s, level=2, doexit=0, exitvalue=1):
         if self.__append_timestamp:
-            super().log(f"{datetime_util.now()} {s}")
-        else:
-            super().log(s)
+            s = f"{datetime_util.now()} {s}"
+        super().log(s, level, doexit, exitvalue)
 
 
 msgproc: SimpleMsgProcessor = SimpleMsgProcessor(dispatcher=dispatcher)

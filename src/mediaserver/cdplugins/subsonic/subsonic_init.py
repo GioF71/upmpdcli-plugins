@@ -265,6 +265,7 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
     song_offset: int = 0
     total_stored: int = 0
     req_count: int = config.get_config_param_as_int(constants.ConfigParam.PRELOAD_SEARCH_SIZE)
+    log_every: int = config.get_config_param_as_int(constants.ConfigParam.PRELOAD_LOG_EVERY_N_SEARCHES)
     insert_count: int = 0
     update_count: int = 0
     skip_count: int = 0
@@ -272,6 +273,7 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
     missing_album_id_set: set[str] = set()
     loaded_by_album_id: dict[str, list[Song]] = {}
     song_count_by_album_id: dict[str, int] = {}
+    iteration_count: int = 0
     while True:
         res: SearchResult = connector_provider.get().search(
             query="",
@@ -280,12 +282,10 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
             artistCount=0,
             albumCount=0,
             musicFolderId=config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID))
+        iteration_count += 1
         retrieved: int = len(res.getSongs())
         connection: sqlite3.Connection = persistence.get_working_connection(provided=provided_connection)
         song: Song
-        partial_insert_count: int = 0
-        partial_update_count: int = 0
-        partial_skip_count: int = 0
         cnt: int = 0
         for song in res.getSongs():
             album_exists: bool = song.getAlbumId() in album_id_set
@@ -302,7 +302,7 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
             cnt += 1
             if not album_exists:
                 msgproc.log(f"Skipping song [{song.getId()}] (missing album [{song.getAlbumId()}])")
-                partial_skip_count += 1
+                skip_count += 1
                 continue
             if preload_verbose_logging:
                 msgproc_log(f"for [{song.getId()}] "
@@ -321,9 +321,9 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
             if song_save_mode is None:
                 raise InitException(f"Invalid mode [{song_save_mode}]")
             if song_save_mode == persistence.SaveMode.INSERTED:
-                partial_insert_count += 1
+                insert_count += 1
             elif song_save_mode == persistence.SaveMode.UPDATED:
-                partial_update_count += 1
+                update_count += 1
             persistence.save_song_album_artist_list(
                 song_id=song.getId(),
                 album_id=song.getAlbumId(),
@@ -433,9 +433,6 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
                 # purge from loaded_by_album_id
                 del loaded_by_album_id[song.getAlbumId()]
         total_stored += retrieved
-        insert_count += partial_insert_count
-        update_count += partial_update_count
-        skip_count += partial_skip_count
         # commit for every slice of entries
         persistence.commit(connection=connection)
         # close connection if it was not provided
@@ -443,14 +440,11 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
             connection.close()
         # allow main thread
         _yield()
-        msgproc_log(f"stored [{retrieved}] "
-                    f"i:[{partial_insert_count}] "
-                    f"u:[{partial_update_count}] "
-                    f"s:[{partial_skip_count}] "
-                    f"(tot [{total_stored}] "
-                    f"i:[{insert_count}] "
-                    f"u:[{update_count}] "
-                    f"s:[{skip_count}])")
+        if iteration_count % log_every == 0:
+            msgproc_log(f"stored [{total_stored}] "
+                        f"i:[{insert_count}] "
+                        f"u:[{update_count}] "
+                        f"s:[{skip_count}])")
         if (retrieved < req_count):
             # finished.
             break
@@ -499,8 +493,10 @@ def preload_albums(
     album_offset: int = 0
     total_stored: int = 0
     req_count: int = config.get_config_param_as_int(constants.ConfigParam.PRELOAD_SEARCH_SIZE)
+    log_every: int = config.get_config_param_as_int(constants.ConfigParam.PRELOAD_LOG_EVERY_N_SEARCHES)
     insert_count: int = 0
     update_count: int = 0
+    iteration_count: int = 0
     while True:
         res: SearchResult = connector_provider.get().search(
             query="",
@@ -509,12 +505,9 @@ def preload_albums(
             artistCount=0,
             songCount=0,
             musicFolderId=config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID))
+        iteration_count += 1
         retrieved: int = len(res.getAlbums())
         connection: sqlite3.Connection = persistence.get_working_connection(provided=provided_connection)
-        album: Album
-        partial_insert_count: int = 0
-        partial_update_count: int = 0
-        cnt: int
         for cnt, album in enumerate(res.getAlbums(), start=1):
             album_metadata: AlbumMetadata | None = None
             if preload_verbose_logging:
@@ -549,9 +542,9 @@ def preload_albums(
             if song_save_mode is None:
                 raise InitException(f"Invalid mode [{song_save_mode}]")
             if song_save_mode == persistence.SaveMode.INSERTED:
-                partial_insert_count += 1
+                insert_count += 1
             elif song_save_mode == persistence.SaveMode.UPDATED:
-                partial_update_count += 1
+                update_count += 1
             album_properties = subsonic_util.build_album_properties(
                 album=album,
                 album_metadata=album_metadata)
@@ -623,14 +616,10 @@ def preload_albums(
                             f"moods [{am}] "
                             f"release types [{art}]")
         total_stored += retrieved
-        insert_count += partial_insert_count
-        update_count += partial_update_count
-        msgproc_log(f"stored [{retrieved}] "
-                    f"ins [{partial_insert_count}] "
-                    f"upd [{partial_update_count}] "
-                    f"(total [{total_stored}] "
-                    f"ins [{insert_count}] "
-                    f"upd [{update_count}])")
+        if iteration_count % log_every == 0:
+            msgproc_log(f"stored [{total_stored}] "
+                        f"ins [{insert_count}] "
+                        f"upd [{update_count}])")
         # commit for every slice of entries
         persistence.commit(connection=connection)
         # close connection if it was not provided
@@ -676,6 +665,8 @@ def preload_artists(counter: int, provided_connection: sqlite3.Connection | None
     artist_offset: int = 0
     total_stored: int = 0
     req_count: int = config.get_config_param_as_int(constants.ConfigParam.PRELOAD_SEARCH_SIZE)
+    log_every: int = config.get_config_param_as_int(constants.ConfigParam.PRELOAD_LOG_EVERY_N_SEARCHES)
+    iteration_count: int = 0
     while True:
         search_res: SearchResult = connector_provider.get().search(
             query="",
@@ -684,6 +675,7 @@ def preload_artists(counter: int, provided_connection: sqlite3.Connection | None
             albumCount=0,
             songCount=0,
             musicFolderId=config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID))
+        iteration_count += 1
         retrieved: int = len(search_res.getArtists())
         cn: sqlite3.Connection = persistence.get_working_connection(provided=provided_connection)
         artist: Artist
@@ -691,6 +683,12 @@ def preload_artists(counter: int, provided_connection: sqlite3.Connection | None
             res[artist.getId()] = _PreloadArtistsResultEntry(
                 artist_id=artist.getId(),
                 artist_musicbrainz_id=subsonic_util.get_artist_musicbrainz_id(artist=artist))
+            artist_name: str = artist.getName()
+            if artist_name is None or len(artist_name) == 0:
+                msgproc_log(f"*** WARN *** Artist [{artist.getId()}] has empty name!")
+            artist_sort_name: str | None = subsonic_util.get_artist_sort_name(artist=artist)
+            if artist_sort_name is None or len(artist_sort_name) == 0:
+                msgproc_log(f"*** WARN *** Artist [{artist.getId()}] has empty sort name!")
             artist_roles: list[str] = subsonic_util.get_artist_roles(artist=artist)
             artist_metadata: persistence.ArtistMetadata = metadata_converter.build_artist_metadata(artist=artist)
             persistence.save_artist_metadata(
@@ -703,7 +701,8 @@ def preload_artists(counter: int, provided_connection: sqlite3.Connection | None
                 connection=cn,
                 do_commit=False)
         total_stored += retrieved
-        msgproc_log(f"stored [{retrieved}] (total [{total_stored}])")
+        if iteration_count % log_every == 0:
+            msgproc_log(f"stored [{total_stored}]) artists")
         # commit for every slice of entries
         persistence.commit(connection=cn)
         # close connection if it was not provided
@@ -726,7 +725,7 @@ def preload_artists(counter: int, provided_connection: sqlite3.Connection | None
         connection.close()
     elapsed: float = time.time() - start
     per_sec: float = float(total_stored) / elapsed
-    msgproc.log(f"preload_artists loaded [{total_stored}] "
+    msgproc.log(f"preload_artists stored [{total_stored}] "
                 f"pruned [{prune_count}] "
                 f"in [{elapsed:.3f}] "
                 f"[{per_sec:.3f}] artists/sec")
@@ -808,7 +807,7 @@ def initial_caching_executor_iteration(counter: int):
                     artist_info_dict=artist_info_dict,
                     provided_connection=None)
                 preload_success = True
-            except Exception as ex:
+            except Exception as ex:  # noqa: BLE001
                 msgproc.log(f"preload_albums failed [{type(ex)}] [{ex}]")
         else:
             msgproc.log("initial_caching skipping preload_albums because "

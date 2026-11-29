@@ -96,7 +96,6 @@ def __on_album(
         do_commit=False)
     # update album_metadata with saved
     album_metadata = save_result[0]
-    msgproc.log(f"album_id [{album.getId()}] avg bitrate [{album_metadata.album_average_bitrate}]")
     # save properties
     album_properties: dict[str, list[Any]] = subsonic_util.build_album_properties(
         album=album,
