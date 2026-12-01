@@ -19,6 +19,7 @@ from collections.abc import Callable
 from enum import Enum, auto
 from typing import Any, ClassVar, NamedTuple
 
+import config
 from audio_codec import LosslessStatus, ResolutionStatus
 
 
@@ -483,3 +484,55 @@ class AlbumPropertyKeySelectionRequirement(Enum):
     @property
     def req_operator(self) -> AlbumPropertyKeyListReqOperator:
         return self.value.req_operator
+
+
+def get_filtered_enabled_album_property_key_list(
+        condition_list: list[AlbumPropertyKeyValue] | None = None,
+        visible_only: bool = True,
+        print_function: Callable[[str], None] | None = None) -> list[AlbumPropertyKey]:
+    def do_print(msg: str):
+        if print_function is not None:
+            print_function(f"get_filtered_enabled_album_property_key_list {msg}")
+    # start from the enabled keys (not all of the AlbumPropertyKey enumerated)
+    key_list: list[AlbumPropertyKey] = config.get_enabled_album_property_key_list()
+    value_key_list: list[str] = [x.key for x in (condition_list if condition_list else [])]
+    do_print(f"value_key_list = [{value_key_list}]")
+    res: list[AlbumPropertyKey] = []
+    # filter using requirements
+    curr: AlbumPropertyKey
+    for curr in key_list:
+        filtered_out: bool = False
+        # does the key have some requirements?
+        curr_req: AlbumPropertyKeySelectionRequirement
+        for curr_req in AlbumPropertyKeySelectionRequirement:
+            # does it apply?
+            if curr_req.property_key != curr:
+                # no, move on
+                continue
+            do_print(f"[{curr.property_key}] processing requirement [{curr_req.name}] with operator [{curr_req.req_operator}]")
+            req_list: list[AlbumPropertyKey] = curr_req.req_value_on_keys
+            # and
+            if AlbumPropertyKeyListReqOperator.REQ_AND == curr_req.req_operator:
+                # all required must be set
+                for req in req_list:
+                    do_print(f"[{curr.property_key}] verifying [{req.property_key}] to be in [{value_key_list}] ...")
+                    if not req.property_key in value_key_list:
+                        do_print(f"[{curr.property_key}] requires [{req.property_key}] -> filtered out")
+                        filtered_out = True
+            # or
+            elif AlbumPropertyKeyListReqOperator.REQ_OR == curr_req.req_operator:
+                # at least one must be set
+                at_least_one_set: bool = False
+                for req in req_list:
+                    do_print(f"[{curr.property_key}] verifying [{req.property_key}] to be in [{value_key_list}] ...")
+                    if req.property_key in value_key_list:
+                        do_print(f"[{curr.property_key}] requires [{req.property_key}] -> filtered in")
+                        at_least_one_set = True
+                        break
+                filtered_out = not at_least_one_set
+        if not filtered_out:
+            res.append(curr)
+    if visible_only:
+        res = [x for x in res if not x.hidden]
+    do_print(f"[{[x.property_key for x in key_list]}] -> [{[x.property_key for x in res]}]")
+    return res

@@ -2816,76 +2816,139 @@ def get_album_property_matching(
 
 def get_album_property_key_occurence_list(
         condition_list: list[AlbumPropertyKeyValue],
+        property_key_list: list[str] | None = None,
         connection: sqlite3.Connection | None = None) -> list[AlbumPropertyKeyOccurrence]:
+    # Restrict the keys to consider, when the caller only needs a subset (e.g. the
+    # enabled album property keys). None means "all keys"; an empty list means no
+    # key at all (nothing to return).
+    if property_key_list is not None and len(property_key_list) == 0:
+        return []
+    key_values: list[str] = list(property_key_list) if property_key_list is not None else []
+    # NOTE: this only ever restricts the per-key aggregations, never the universe
+    # count, so is_missing_for_some keeps comparing against the whole universe.
+    key_filter: str = ("" if property_key_list is None
+                       else (f"WHERE {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} "
+                             f"IN ({__create_qmark_list(len(property_key_list))})"))
     values: list[str] = []
-    # Track which keys are currently active in the filter
-    intersections: str = ""
-    base_select = f"SELECT DISTINCT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} FROM {TableName.ALBUM_PROPERTY_V1.value}"
-    for curr_condition in condition_list if condition_list else []:
-        if curr_condition.value:
-            intersections += f"\nINTERSECT SELECT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} FROM {TableName.ALBUM_PROPERTY_V1.value} WHERE {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} = ? AND {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value} = ?"
-            values.extend([curr_condition.key, curr_condition.value])
-        else:
-            intersections += f"\nEXCEPT SELECT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} FROM {TableName.ALBUM_PROPERTY_V1.value} WHERE {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} = ?"
-            values.append(curr_condition.key)
-    # We add the active_keys to the parameters for the HAVING clause check
-    # active_keys: list[str] = list({c.key for c in condition_list}) if condition_list else []
-    #sql_active_keys_placeholder = ','.join(['?'] * len(active_keys)) if active_keys else "''"
-    #final_values = tuple(values + active_keys)
-    final_values = tuple(values)
-    sql: str = f"""
-        WITH FilteredUniverse AS (
-            {base_select}
-            {intersections}
-        ),
-        UniverseStats AS (
-            SELECT COUNT(*) as total_count FROM FilteredUniverse
-        ),
-        RankedMetadata AS (
-            SELECT
-                apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} as p_key,
-                apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value} as p_value,
-                apv.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value} as p_id,
-                ROW_NUMBER() OVER (
-                    PARTITION BY apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value}
-                    ORDER BY RANDOM()
-                ) as random_rank,
-                COUNT(*) OVER(
-                    PARTITION BY apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value},
-                                 apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}
-                ) as val_freq
-            FROM
-                {TableName.ALBUM_PROPERTY_V1.value} apv
-            JOIN
-                FilteredUniverse fu ON apv.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value} = fu.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value}
-        )
-        SELECT
-            p_key,
-            COUNT(DISTINCT p_value) AS unique_value_count,
-            CASE
-                WHEN COUNT(DISTINCT p_id) < (SELECT total_count FROM UniverseStats) THEN 1
-                ELSE 0
-            END AS is_missing_for_some,
-            MAX(CASE WHEN random_rank = 1 THEN p_id END) AS representative_album_id
-        FROM RankedMetadata
-        GROUP BY p_key
-        HAVING
-            -- 1. Basics: Not a single-value constant
-            (unique_value_count > 1 OR is_missing_for_some = 1)
-            -- 2. Basics: Not a unique ID
-            --AND unique_value_count < (SELECT total_count FROM UniverseStats)
-            AND MAX(val_freq) >= 1
-            -- 3. UPDATED CHECK:
-            -- Hide only if ALL values span the entire result set (min_freq == total),
-            -- UNLESS the key is already active in the filter.
-            AND (
-                MIN(val_freq) < (SELECT total_count FROM UniverseStats)
-                --sql_active_keys_placeholder was in curly brackets
-                --OR p_key IN (sql_active_keys_placeholder)
+    if not condition_list:
+        # No active filter: "FilteredUniverse" would be SELECT DISTINCT album_id
+        # FROM album_property_v1, i.e. by construction every album present in the
+        # table, so joining against it is a tautology that only costs a
+        # materialization pass plus an automatic index. Aggregate directly.
+        sql: str = f"""
+            WITH UniverseStats AS (
+                SELECT COUNT(DISTINCT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value}) AS total_count
+                FROM {TableName.ALBUM_PROPERTY_V1.value}
+            ),
+            KeyStats AS (
+                SELECT
+                    {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} AS p_key,
+                    COUNT(DISTINCT {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}) AS unique_value_count,
+                    COUNT(DISTINCT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value}) AS album_count,
+                    MIN({AlbumPropertyMetaModel.ALBUM_ID.column_name.value}) AS representative_album_id
+                FROM {TableName.ALBUM_PROPERTY_V1.value}
+                {key_filter}
+                GROUP BY {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value}
+            ),
+            KeyValueStats AS (
+                SELECT p_key, MIN(val_freq) AS min_val_freq
+                FROM (
+                    SELECT
+                        {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} AS p_key,
+                        COUNT(*) AS val_freq
+                    FROM {TableName.ALBUM_PROPERTY_V1.value}
+                    {key_filter}
+                    GROUP BY
+                        {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value},
+                        {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}
+                )
+                GROUP BY p_key
             )
-        ORDER BY p_key;
-    """
-    # msgproc.log(sql)
+            SELECT
+                k.p_key,
+                k.unique_value_count,
+                CASE
+                    WHEN k.album_count < (SELECT total_count FROM UniverseStats) THEN 1
+                    ELSE 0
+                END AS is_missing_for_some,
+                k.representative_album_id
+            FROM KeyStats k
+            JOIN KeyValueStats kv ON kv.p_key = k.p_key
+            WHERE
+                (k.unique_value_count > 1 OR k.album_count < (SELECT total_count FROM UniverseStats))
+                AND kv.min_val_freq < (SELECT total_count FROM UniverseStats)
+            ORDER BY k.p_key;
+        """
+    else:
+        # Active filter: first restrict the universe with INTERSECT/EXCEPT.
+        intersections: str = ""
+        curr_condition: AlbumPropertyKeyValue
+        for curr_condition in condition_list:
+            if curr_condition.value:
+                # positive
+                intersections += (f"\nINTERSECT SELECT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} "
+                                  f"FROM {TableName.ALBUM_PROPERTY_V1.value} "
+                                  f"WHERE {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} = ? AND "
+                                  f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value} = ?")
+                values.extend([curr_condition.key, curr_condition.value])
+            else:
+                # negative
+                intersections += (f"\nEXCEPT SELECT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} "
+                                  f"FROM {TableName.ALBUM_PROPERTY_V1.value} "
+                                  f"WHERE {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} = ?")
+                values.append(curr_condition.key)
+        # val_freq is computed with a single window pass over the filtered rows.
+        # The representative album is picked deterministically (MIN) instead of
+        # with a ROW_NUMBER() ... ORDER BY RANDOM() window, which forced a full
+        # random sort of every row just to keep one album per key.
+        sql = f"""
+            WITH FilteredUniverse AS (
+                SELECT DISTINCT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value}
+                FROM {TableName.ALBUM_PROPERTY_V1.value}
+                {intersections}
+            ),
+            UniverseStats AS (
+                SELECT COUNT(*) as total_count FROM FilteredUniverse
+            ),
+            RankedMetadata AS (
+                SELECT
+                    apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} as p_key,
+                    apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value} as p_value,
+                    apv.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value} as p_id,
+                    COUNT(*) OVER(
+                        PARTITION BY apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value},
+                                     apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}
+                    ) as val_freq
+                FROM
+                    {TableName.ALBUM_PROPERTY_V1.value} apv
+                JOIN
+                    FilteredUniverse fu ON apv.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value} = fu.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value}
+                {key_filter}
+            )
+            SELECT
+                p_key,
+                COUNT(DISTINCT p_value) AS unique_value_count,
+                CASE
+                    WHEN COUNT(DISTINCT p_id) < (SELECT total_count FROM UniverseStats) THEN 1
+                    ELSE 0
+                END AS is_missing_for_some,
+                MIN(p_id) AS representative_album_id
+            FROM RankedMetadata
+            GROUP BY p_key
+            HAVING
+                -- 1. Basics: Not a single-value constant
+                (unique_value_count > 1 OR is_missing_for_some = 1)
+                -- 2. Basics: Not a unique ID
+                --AND unique_value_count < (SELECT total_count FROM UniverseStats)
+                AND MAX(val_freq) >= 1
+                -- 3. Hide only if ALL values span the entire result set (min_freq == total)
+                AND MIN(val_freq) < (SELECT total_count FROM UniverseStats)
+            ORDER BY p_key;
+        """
+    # key_filter appears twice in the unfiltered query (KeyStats and the
+    # KeyValueStats sub-query) and once in the filtered one.
+    final_values: tuple[str, ...] = (tuple(key_values + key_values) if not condition_list
+                                     else tuple(values + key_values))
     the_connection: sqlite3.Connection = get_working_connection(connection)
     try:
         rows = __get_sqlite3_selector(connection=the_connection)(sql=sql, parameters=tuple(final_values))
@@ -3312,6 +3375,16 @@ def __do_create_table(table_name: str, sql: str):
     msgproc.log(f"Prepared table {table_name}.")
 
 
+def __do_drop_index(index_name: str):
+    msgproc.log(f"Dropping index {index_name} ...")
+    connection: sqlite3.Connection = __get_connection()
+    cursor_obj = connection.cursor()
+    cursor_obj.execute(f"DROP INDEX IF EXISTS {index_name}")
+    cursor_obj.close()
+    connection.close()
+    msgproc.log(f"Dropped index {index_name}.")
+
+
 def __get_db_filename() -> str:
     return f"{constants.PluginConstant.PLUGIN_NAME.value}.db"
 
@@ -3396,6 +3469,32 @@ def __store_db_version(version: str):
         connection.commit()
         connection.close()
     msgproc.log(f"Db version correctly set to [{version}]")
+
+
+def do_migration_77():
+    # Replace the (key, value) index with a covering (key, value, album_id) one.
+    # The old index does not contain album_id, so queries that scan it in
+    # (key, value) order and then need album_id (e.g.
+    # get_album_property_key_occurence_list) fall back to a table lookup per row.
+    # The new index shares the same prefix, making the old one redundant, so it
+    # is dropped.
+    __do_create_table(
+        table_name=TableName.ALBUM_PROPERTY_V1.value,
+        sql=create_index_on_columns(
+            table_name=TableName.ALBUM_PROPERTY_V1.value,
+            index_name=(f"{TableName.ALBUM_PROPERTY_V1.value}_"
+                        f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value}_"
+                        f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}_"
+                        f"{AlbumPropertyMetaModel.ALBUM_ID.column_name.value}"),
+            column_name_list=[
+                AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name,
+                AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name,
+                AlbumPropertyMetaModel.ALBUM_ID.column_name]))
+    __do_drop_index(
+        index_name=(f"idx_{TableName.ALBUM_PROPERTY_V1.value}_"
+                    f"{TableName.ALBUM_PROPERTY_V1.value}_"
+                    f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value}_"
+                    f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}"))
 
 
 def do_migration_76():
@@ -4553,7 +4652,12 @@ def __init():
         __create_migration(
                     applies_on=76,
                     migration_name=("Purge id cache due to changes in ItemIdentifierKey"),
-                    migration_function=do_migration_76)]
+                    migration_function=do_migration_76),
+        __create_migration(
+                    applies_on=77,
+                    migration_name=(f"Making index on {TableName.ALBUM_PROPERTY_V1.value} "
+                                    f"covering {AlbumPropertyMetaModel.ALBUM_ID.column_name.value}"),
+                    migration_function=do_migration_77)]
     current_migration: Migration
     migration_counter: int
     for migration_counter, current_migration in enumerate(migrations):

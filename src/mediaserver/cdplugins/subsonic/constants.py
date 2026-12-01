@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 
 
 class PluginConstant(Enum):
-    PLUGIN_RELEASE = "0.10.0.rc2"
+    PLUGIN_RELEASE = "0.10.0.rc3"
     PLUGIN_NAME = "subsonic"
 
 
@@ -234,10 +234,6 @@ class ConfigParam(Enum):
         "dumpactiononmbalbumcache",
         default_value=False,
         description="Show actions on album cache in logs")
-    DUMP_ALBUM_GENRE = _ConfigParamData(
-        "dumpalbumgenre",
-        default_value=False,
-        description="Show album genre in logs")
 
     SET_CLASS_TO_ALBUM_FOR_NAVIGABLE_ALBUM = _ConfigParamData(
         "setclasstoalbumfornavigablealbum",
@@ -439,6 +435,11 @@ class ConfigParam(Enum):
                      "might be useful with Linn Kazoo as this will "
                      "defeat its excessive caching"))
 
+    PRELOAD_SKIP_FIRST = _ConfigParamData(
+        "preloadskipfirst",
+        default_value=0,
+        description=("Set to 1 if you want to skip first iteration (useful when testing)"))
+
     # TODO maybe remove this?
     PRELOAD_MAX_DELTA_SEC = _ConfigParamData(
         key="preloadmaxdeltasec",
@@ -612,12 +613,12 @@ class ConfigParam(Enum):
 
     PRELOAD_SEARCH_SIZE = _ConfigParamData(
         "preloadsearchsize",
-        default_value=Defaults.SUBSONIC_API_MAX_RETURN_SIZE.value,
-        description=("Search count during preload, defaults to the 100"))
+        default_value=50,
+        description=("Search count during preload, defaults to 100"))
 
     PRELOAD_LOG_EVERY_N_SEARCHES = _ConfigParamData(
         "preloadlogeverynsearches",
-        default_value=5,
+        default_value=10,
         description=("How often we want a feedback of what's loading"))
 
     PRELOAD_YIELD_MILLISEC = _ConfigParamData(
@@ -625,6 +626,11 @@ class ConfigParam(Enum):
         default_value=5,
         description=("How much to wait in order to allow the main thread "
                      "and avoid those 'locked database' errors"))
+
+    ENABLE_SELF_TESTING = _ConfigParamData(
+        "enableselftesting",
+        default_value=0,
+        description=("Enable automatic self testing (especially useful when developing)"))
 
     MAPPING_FILE_GROUPINGS = _ConfigParamData(
         "mappingfilegroupings",

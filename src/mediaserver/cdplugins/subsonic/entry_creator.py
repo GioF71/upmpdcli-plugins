@@ -167,9 +167,7 @@ def album_to_navigable_entry(
             else:
                 entry_title = f"{entry_title} [mb:{album_mbid}]"
     # anomalies
-    show_album_genre_information(
-        album=album,
-        album_metadata=album_metadata)
+
     entry: dict[str, Any] = upmplgutils.direntry(
         id=id,
         pid=objid,
@@ -188,21 +186,6 @@ def album_to_navigable_entry(
     else:
         upnp_util.set_class(upnp_class="object.container", target=entry)
     return entry
-
-
-def show_album_genre_information(
-        album: Album,
-        album_metadata: AlbumMetadata | None = None):
-    if not config.get_config_param_as_bool(constants.ConfigParam.DUMP_ALBUM_GENRE):
-        return
-    genre_list: list[str] = subsonic_util.get_album_genres(album=album, album_metadata=album_metadata)
-    if not genre_list or len(genre_list) == 0:
-        msgproc.log(f"WARN: Album [{album.getId()}] [{subsonic_util.get_album_name(album)}] "
-                    f"by [{subsonic_util.get_album_display_artist(album=album)}] has no genres")
-    else:
-        msgproc.log(f"Album [{album.getId()}] [{subsonic_util.get_album_name(album)}] by "
-                    f"[{subsonic_util.get_album_display_artist(album=album)}] "
-                    f"has genres [{genre_list}]")
 
 
 def genre_to_entry(

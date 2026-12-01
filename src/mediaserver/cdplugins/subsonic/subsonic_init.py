@@ -36,7 +36,11 @@ import metadata_converter
 import persistence
 import subsonic_util
 from album_metadata import AlbumMetadata
-from album_property_key import AlbumPropertyKey
+from album_property_key import (
+    AlbumPropertyKey,
+    AlbumPropertyKeyOccurrence,
+    get_filtered_enabled_album_property_key_list,
+)
 from element_type import ElementType
 from metadata_model import AlbumMetadataModel
 from msgproc_provider import msgproc
@@ -178,6 +182,29 @@ def subsonic_init():
                 f"Initialization success: [{init_success}]")
 
 
+def _self_test():
+    if not config.get_config_param_as_bool(constants.ConfigParam.ENABLE_SELF_TESTING):
+        return
+    # try to load the initial page of the album browser feature
+    _self_test_album_browser()
+
+
+def _self_test_album_browser():
+    def msgproc_log(msg: str):
+        msgproc.log(f"_self_test_album_browser {msg}")
+    preload_start: float = time.time()
+    enabled_album_property_key_list: list[AlbumPropertyKey] = get_filtered_enabled_album_property_key_list()
+    # hide those that should be initially not visible
+    enabled_album_property_key_list = [x for x in enabled_album_property_key_list if not x.hidden_initially]
+    property_key_list: list[str] = [x.property_key for x in enabled_album_property_key_list]
+    msgproc_log(f"running with keys [{property_key_list}] ...")
+    lst_occ: list[AlbumPropertyKeyOccurrence] = persistence.get_album_property_key_occurence_list(
+        condition_list=[],
+        property_key_list=property_key_list)
+    msgproc_log(f"get_album_property_key_occurence_list returned [{len(lst_occ)}] records")
+    preload_elapsed: float = time.time() - preload_start
+    msgproc_log(f"executed in [{preload_elapsed:.3f}]")
+
 def detect_anomalies():
     # detect_multiple_artists()
     pass
@@ -273,6 +300,7 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
     missing_album_id_set: set[str] = set()
     loaded_by_album_id: dict[str, list[Song]] = {}
     song_count_by_album_id: dict[str, int] = {}
+    matched_album_count: int = 0
     iteration_count: int = 0
     while True:
         res: SearchResult = connector_provider.get().search(
@@ -432,6 +460,7 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
                     # it's on db so available for next use
                 # purge from loaded_by_album_id
                 del loaded_by_album_id[song.getAlbumId()]
+                matched_album_count += 1
         total_stored += retrieved
         # commit for every slice of entries
         persistence.commit(connection=connection)
@@ -442,9 +471,10 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
         _yield()
         if iteration_count % log_every == 0:
             msgproc_log(f"stored [{total_stored}] "
-                        f"i:[{insert_count}] "
-                        f"u:[{update_count}] "
-                        f"s:[{skip_count}])")
+                        f"ins:[{insert_count}] "
+                        f"upd:[{update_count}] "
+                        f"skp:[{skip_count}] "
+                        f"completed albums [{matched_album_count}/{preload_albums_result.album_count}]")
         if (retrieved < req_count):
             # finished.
             break
@@ -468,6 +498,7 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
     msgproc_log(f"loaded [{total_stored}] "
                 f"count_before_prune [{count_before_prune}] "
                 f"pruned [{prune_count}] "
+                f"completed albums [{matched_album_count}/{preload_albums_result.album_count}] "
                 f"in [{elapsed:.3f}] "
                 f"[{per_sec:.3f}] songs/sec")
 
@@ -759,8 +790,15 @@ def initial_caching_executor():
     msgproc.log(f"preloading_worker interval [{preload_interval}] seconds")
     counter: int = 0
     while True:
-        initial_caching_executor_iteration(counter=counter)
+        if (counter > 0 or not config.get_config_param_as_bool(constants.ConfigParam.PRELOAD_SKIP_FIRST)):
+            msgproc.log(f"Executing iteration [{counter}] ...")
+            initial_caching_executor_iteration(counter=counter)
+        else:
+            msgproc.log(f"Skipped iteration [{counter}].")
         counter += 1
+        # run self test once
+        if counter == 1:
+            _self_test()
         time.sleep(preload_interval)
 
 

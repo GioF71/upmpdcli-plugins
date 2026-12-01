@@ -51,15 +51,14 @@ import upnp_util
 from album_metadata import AlbumMetadata
 from album_property_key import (
     AlbumPropertyKey,
-    AlbumPropertyKeyListReqOperator,
     AlbumPropertyKeyOccurrence,
-    AlbumPropertyKeySelectionRequirement,
     AlbumPropertyKeyValue,
     AlbumPropertyValueOccurrence,
     condition_list_contains_negative,
     condition_list_contains_positive,
     condition_list_positive_count,
     get_album_property_key,
+    get_filtered_enabled_album_property_key_list,
 )
 from album_util import (
     AlbumTracks,
@@ -1423,8 +1422,14 @@ def handler_element_duplicate_album(objid, item_identifier: ItemIdentifier, entr
 
 def handler_tag_album_browser(objid, item_identifier: ItemIdentifier, entries: list) -> list:
     verbose: bool = config.get_verbose_logging()
-    # use jackpot query!
-    occ_list: list[AlbumPropertyKeyOccurrence] = persistence.get_album_property_key_occurence_list(condition_list=[])
+    enabled_album_property_key_list: list[AlbumPropertyKey] = get_filtered_enabled_album_property_key_list()
+    # hide those that should be initially not visible
+    enabled_album_property_key_list = [x for x in enabled_album_property_key_list if not x.hidden_initially]
+    msgproc.log(f"handler_tag_album_browser enabled_album_property_key_list [{len(enabled_album_property_key_list)}]")
+    # use jackpot query! Only ask for the keys that are actually going to be used.
+    occ_list: list[AlbumPropertyKeyOccurrence] = persistence.get_album_property_key_occurence_list(
+        condition_list=[],
+        property_key_list=[x.property_key for x in enabled_album_property_key_list])
     curr_occ: AlbumPropertyKeyOccurrence
     if verbose:
         for curr_occ in occ_list:
@@ -1432,10 +1437,6 @@ def handler_tag_album_browser(objid, item_identifier: ItemIdentifier, entries: l
     occ_dict: dict[str, AlbumPropertyKeyOccurrence] = {occ.property_key: occ for occ in occ_list}
     album_id_list: list[str] = [occ.representative_album_id for occ in occ_list]
     album_dict: dict[str, AlbumMetadata] = persistence.get_album_metadata_dict(album_id_list=album_id_list)
-    enabled_album_property_key_list: list[AlbumPropertyKey] = _get_filtered_enabled_album_property_key_list()
-    # hide those that should be initially visible
-    enabled_album_property_key_list = [x for x in enabled_album_property_key_list if not x.hidden_initially]
-    msgproc.log(f"handler_tag_album_browser enabled_album_property_key_list [{len(enabled_album_property_key_list)}]")
     curr_key: AlbumPropertyKey
     for curr_key in enabled_album_property_key_list:
         # match occurrence or continue
@@ -1660,10 +1661,13 @@ def handler_album_browse_filter_value(objid, item_identifier: ItemIdentifier, en
     msgproc_log(f"filter list [{selection_list}] encodes to [{encoded_selection_list}]")
     # how many matching albums?
     matching_album_count: int = persistence.get_album_property_matching_count(condition_list=condition_list)
-    # use jackpot query again
-    occ_list: list[AlbumPropertyKeyOccurrence] = (persistence.get_album_property_key_occurence_list(condition_list=condition_list)
-                                                  if matching_album_count > 1
-                                                  else [])
+    enabled_key_list: list[AlbumPropertyKey] = get_filtered_enabled_album_property_key_list(condition_list)
+    # use jackpot query again, restricted to the keys we are going to use
+    occ_list: list[AlbumPropertyKeyOccurrence] = (persistence.get_album_property_key_occurence_list(
+        condition_list=condition_list,
+        property_key_list=[x.property_key for x in enabled_key_list])
+        if matching_album_count > 1
+        else [])
     if verbose:
         curr_occ: AlbumPropertyKeyOccurrence
         for curr_occ in occ_list:
@@ -1675,7 +1679,6 @@ def handler_album_browse_filter_value(objid, item_identifier: ItemIdentifier, en
     occ_album_id_list: list[str] = [occ.representative_album_id for occ in occ_list]
     album_dict: dict[str, AlbumMetadata] = persistence.get_album_metadata_dict(album_id_list=occ_album_id_list)
     curr_key: AlbumPropertyKey
-    enabled_key_list: list[AlbumPropertyKey] = _get_filtered_enabled_album_property_key_list(condition_list)
     if verbose:
         msgproc_log(f"enabled_key_list = [{[x.property_key for x in enabled_key_list]}]")
     for curr_key in enabled_key_list:
@@ -1758,55 +1761,6 @@ def handler_album_browse_filter_value(objid, item_identifier: ItemIdentifier, en
             target=matching_entry)
     return entries
 
-
-def _get_filtered_enabled_album_property_key_list(
-        condition_list: list[AlbumPropertyKeyValue] | None = None,
-        visible_only: bool = True) -> list[AlbumPropertyKey]:
-    def msgproc_log(msg: str):
-        msgproc.log(f"_get_filtered_enabled_album_property_key_list {msg}")
-    # start from the enabled keys (not all of the AlbumPropertyKey enumerated)
-    key_list: list[AlbumPropertyKey] = config.get_enabled_album_property_key_list()
-    value_key_list: list[str] = [x.key for x in (condition_list if condition_list else [])]
-    msgproc_log(f"value_key_list = [{value_key_list}]")
-    res: list[AlbumPropertyKey] = []
-    # filter using requirements
-    curr: AlbumPropertyKey
-    for curr in key_list:
-        filtered_out: bool = False
-        # does the key have some requirements?
-        curr_req: AlbumPropertyKeySelectionRequirement
-        for curr_req in AlbumPropertyKeySelectionRequirement:
-            # does it apply?
-            if curr_req.property_key != curr:
-                # no, move on
-                continue
-            msgproc_log(f"[{curr.property_key}] processing requirement [{curr_req.name}] with operator [{curr_req.req_operator}]")
-            req_list: list[AlbumPropertyKey] = curr_req.req_value_on_keys
-            # and
-            if AlbumPropertyKeyListReqOperator.REQ_AND == curr_req.req_operator:
-                # all required must be set
-                for req in req_list:
-                    msgproc_log(f"[{curr.property_key}] verifying [{req.property_key}] to be in [{value_key_list}] ...")
-                    if not req.property_key in value_key_list:
-                        msgproc_log(f"[{curr.property_key}] requires [{req.property_key}] -> filtered out")
-                        filtered_out = True
-            # or
-            elif AlbumPropertyKeyListReqOperator.REQ_OR == curr_req.req_operator:
-                # at least one must be set
-                at_least_one_set: bool = False
-                for req in req_list:
-                    msgproc_log(f"[{curr.property_key}] verifying [{req.property_key}] to be in [{value_key_list}] ...")
-                    if req.property_key in value_key_list:
-                        msgproc_log(f"[{curr.property_key}] requires [{req.property_key}] -> filtered in")
-                        at_least_one_set = True
-                        break
-                filtered_out = not at_least_one_set
-        if not filtered_out:
-            res.append(curr)
-    if visible_only:
-        res = [x for x in res if not x.hidden]
-    msgproc_log(f"[{[x.property_key for x in key_list]}] -> [{[x.property_key for x in res]}]")
-    return res
 
 
 def __sort_matching_album_list(album_metadata_list: list[AlbumMetadata]):
@@ -3110,7 +3064,7 @@ def handler_element_artist(objid, item_identifier: ItemIdentifier, entries: list
                     "so there is no need for by-releasetype album entries.")
     else:
         msgproc_log(f"Artist [{artist_id}] [{artist.getName()}] has [({len(artist_release_types.keys())})] "
-                    f"release types: [{single_release_type}] "
+                    f"release types: [{artist_release_types}] "
                     "so we can add by-releasetype album entries!")
     cover_art_album: Album | None
     if len(albums_as_main_artist) > 0:
@@ -3119,40 +3073,42 @@ def handler_element_artist(objid, item_identifier: ItemIdentifier, entries: list
     else:
         # choose randomly in all albums
         cover_art_album = secrets.choice(album_list) if album_list and len(album_list) > 0 else None
-    if single_release_type is not None:
-        albums_entry: dict[str, Any] = create_artist_albums_entry(
-            objid=objid,
-            artist_id=artist_id,
-            cover_art_album=cover_art_album,
-            album_entry_name=(subsonic_util.release_type_to_album_list_label(single_release_type, len(album_list))
-                              if one_release_type
-                              else f"All Releases [{len(album_list)}]"))
-        msgproc_log(f"for [{artist_id}] [{artist.getName()}] -> "
-                    f"selected album_id: {cover_art_album.getId() if cover_art_album else None}")
-        if not one_release_type:
-            # add by release type.
-            current_rt_str: str
-            for current_rt_str in artist_release_types:
-                release_types: subsonic_util.AlbumReleaseTypes = subsonic_util.AlbumReleaseTypes(current_rt_str.split("/"))
-                msgproc.log(f"Processing release type [{release_types.key}] [{release_types.display_name}] ...")
-                by_rt_list: list[Album] = albums_by_release_type(artist_id, album_list, release_types)
-                by_type_album: Album | None = secrets.choice(by_rt_list) if len(by_rt_list) > 0 else None
-                by_type_album_count: int = len(by_rt_list)
-                if by_type_album_count == 0:
-                    # skip release type, no albums (should appear among "Appearances")
-                    msgproc.log(f"Skipping release type [{release_types.key}] [{release_types.display_name}] "
-                                f"because there are no albums for artist_id [{artist_id}], look in the Appearances")
-                    continue
-                by_type_entry_name: str = subsonic_util.release_type_to_album_list_label(
-                    release_type=release_types.display_name,
-                    album_count=by_type_album_count)
-                rt_entry: dict[str, Any] = create_artist_albums_entry(
-                    objid=objid,
-                    artist_id=artist_id,
-                    cover_art_album=by_type_album,
-                    album_entry_name=by_type_entry_name,
-                    release_types=release_types)
-                entries.append(rt_entry)
+    msgproc_log(f"artist_release_types [{artist_release_types}] -> "
+                f"one_release_type [{one_release_type}] "
+                f"single_release_type [{single_release_type}]")
+    albums_entry: dict[str, Any] = create_artist_albums_entry(
+        objid=objid,
+        artist_id=artist_id,
+        cover_art_album=cover_art_album,
+        album_entry_name=(subsonic_util.release_type_to_album_list_label(single_release_type, len(album_list))
+                            if single_release_type is not None
+                            else f"All Releases [{len(album_list)}]"))
+    msgproc_log(f"for [{artist_id}] [{artist.getName()}] -> "
+                f"selected album_id: {cover_art_album.getId() if cover_art_album else None}")
+    if not one_release_type:
+        # add by release type.
+        current_rt_str: str
+        for current_rt_str in artist_release_types:
+            release_types: subsonic_util.AlbumReleaseTypes = subsonic_util.AlbumReleaseTypes(current_rt_str.split("/"))
+            msgproc.log(f"Processing release type [{release_types.key}] [{release_types.display_name}] ...")
+            by_rt_list: list[Album] = albums_by_release_type(artist_id, album_list, release_types)
+            by_type_album: Album | None = secrets.choice(by_rt_list) if len(by_rt_list) > 0 else None
+            by_type_album_count: int = len(by_rt_list)
+            if by_type_album_count == 0:
+                # skip release type, no albums (should appear among "Appearances")
+                msgproc.log(f"Skipping release type [{release_types.key}] [{release_types.display_name}] "
+                            f"because there are no albums for artist_id [{artist_id}], look in the Appearances")
+                continue
+            by_type_entry_name: str = subsonic_util.release_type_to_album_list_label(
+                release_type=release_types.display_name,
+                album_count=by_type_album_count)
+            rt_entry: dict[str, Any] = create_artist_albums_entry(
+                objid=objid,
+                artist_id=artist_id,
+                cover_art_album=by_type_album,
+                album_entry_name=by_type_entry_name,
+                release_types=release_types)
+            entries.append(rt_entry)
         # do we have appearances?
         if has_appearances:
             # we have appearances
@@ -3289,7 +3245,10 @@ def __get_albums_by_title_and_version(album_list: list[Album]) -> dict[tuple[str
     by_title: dict[tuple[str, str], list[Album]] = defaultdict(list)
     for album in album_list:
         version: str | None = subsonic_util.get_album_version(album)
-        if version is not None:
+        msgproc.log(f"__get_albums_by_title_and_version version name [{album.getName()}] "
+                    f"[{version}] version is None: [{version is None}] "
+                    f"len(version) [{len(version) if version is not None else 0}]")
+        if version is not None and len(version) > 0:
             key: tuple[str, str] = (subsonic_util.get_album_name(album), version)
             by_title[key].append(album)
     # If you need it back as a standard dict:
