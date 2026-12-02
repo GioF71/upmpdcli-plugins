@@ -1,4 +1,4 @@
-/* Copyright (C) 2004-2018 J.F.Dockes
+/* Copyright (C) 2004-2026 J.F.Dockes
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU Lesser General Public License as published by
  *   the Free Software Foundation; either version 2.1 of the License, or
@@ -92,9 +92,9 @@ public:
 
     /**
      * Try to set a limit on child process vm size. This will use
-     * setrlimit() and RLIMIT_AS/VMEM if available. Parameter is in
-     * units of 2**10. Must be called before starting the command, default
-     * is inherit from parent.
+     * setrlimit() and RLIMIT_AS/VMEM if available.
+     * Must be called before starting the command, the default is inherit from parent.
+     * @param mbytes limit in MB (1024*1024 bytes). 
      */
     void setrlimit_as(int mbytes);
 
@@ -184,8 +184,8 @@ public:
     /** Read line. Will call back periodically to check for cancellation */
     int getline(std::string& data);
 
-    /** Read line. Timeout after timeosecs seconds */
-    int getline(std::string& data, int timeosecs);
+    /** Read line. Timeout after timeoutsecs seconds */
+    int getline(std::string& data, int timeoutsecs);
 
     int wait();
     /** Wait with WNOHANG set.
@@ -238,7 +238,7 @@ public:
      * current PATH (or the specified one
      * @param cmd command name
      * @param exe on return, executable path name if found
-     * @param path exec seach path to use instead of getenv(PATH)
+     * @param path exec search path to use instead of getenv(PATH)
      * @return true if found
      */
     static bool which(const std::string& cmd, std::string& exe, const char* path = nullptr);
@@ -249,7 +249,7 @@ public:
      * @param out output: what the command printed
      * @return true if exec status was 0
      */
-    static bool backtick(const std::vector<std::string> cmd, std::string& out);
+    static bool backtick(const std::vector<std::string>& cmd, std::string& out);
 
     static std::string waitStatusAsString(int wstatus);
 

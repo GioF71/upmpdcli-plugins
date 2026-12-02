@@ -1,4 +1,4 @@
-/* Copyright (C) 2002 J.F. Dockes
+/* Copyright (C) 2002-2026 J.F. Dockes
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU Lesser General Public License as published by
  *   the Free Software Foundation; either version 2.1 of the License, or
@@ -23,6 +23,10 @@
 #include "config.h"
 #endif
 
+#ifndef USE_SELECT
+#define HAVE_POLL 1
+#endif
+
 #include "netcon.h"
 
 #include <stdio.h>
@@ -30,6 +34,7 @@
 #include <string.h>
 #include <errno.h>
 #include <stdint.h>
+#include <limits.h>
 
 #ifdef _AIX
 #include <strings.h>
@@ -43,9 +48,16 @@
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <time.h>
+
 #ifdef HAVE_KQUEUE
+// The BSD event notification system
 #include <sys/types.h>
 #include <sys/event.h>
+#include <vector>
+#elif defined(HAVE_POLL)
+// The better select() replacement
+#include <poll.h>
 #include <vector>
 #endif
 
@@ -72,12 +84,6 @@ using namespace std;
 static const int one = 1;
 static const int zero = 0;
 
-#ifndef LOGSYSERR
-#define LOGSYSERR(who, call, spar)                                \
-    LOGERR(who << ": "  << call << "("  << spar << ") errno " <<  \
-           errno << " ("  << strerror(errno) << ")\n")
-#endif
-
 #ifndef freeZ
 #define freeZ(X) if (X) {free(X);X=nullptr;}
 #endif
@@ -86,20 +92,26 @@ static const int zero = 0;
                             ((NEW).tv_usec - (OLD).tv_usec) / 1000 )
 
 // Static method
-// Simplified interface to 'select()'. Only use one fd, for either
-// reading or writing. This is only used when not using the
-// selectloop() style of network i/o.
+// Simplified interface to 'select()' or poll(). Only use one fd, for either reading or writing.
+// This is only used when not using the selectloop() style of network i/o.
 // Note that timeo == 0 does NOT mean wait forever but no wait at all.
-int Netcon::select1(int fd, int timeo, int write)
+int Netcon::select1(int fd, int timeo, int forwrite)
 {
     int ret;
+#ifdef HAVE_POLL
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = forwrite ? POLLOUT : POLLIN;
+    pfd.revents = 0;
+    ret = poll(&pfd, 1, timeo * 1000);
+#else
     struct timeval tv;
     fd_set rd;
     tv.tv_sec = timeo;
     tv.tv_usec =  0;
     FD_ZERO(&rd);
     FD_SET(fd, &rd);
-    if (write) {
+    if (forwrite) {
         ret = select(fd + 1, nullptr, &rd, nullptr, &tv);
     } else {
         ret = select(fd + 1, &rd, nullptr, nullptr, &tv);
@@ -107,6 +119,7 @@ int Netcon::select1(int fd, int timeo, int write)
     if (!FD_ISSET(fd, &rd)) {
         LOGDEB2("Netcon::select1: fd " << fd << " timeout\n");
     }
+#endif
     return ret;
 }
 
@@ -164,6 +177,9 @@ SelectLoop::SelectLoop()
 
 SelectLoop::~SelectLoop()
 {
+    for (auto& netc : m->polldata) {
+        netc.second->setloop(nullptr);
+    }
     delete m;
 }
 
@@ -241,143 +257,7 @@ int SelectLoop::Internal::maybecallperiodic()
     return 1;
 }
 
-#ifndef HAVE_KQUEUE
-
-int SelectLoop::doLoop()
-{
-    for (;;) {
-        if (m->selectloopDoReturn) {
-            m->selectloopDoReturn = false;
-            LOGDEB("Netcon::selectloop: returning on request\n");
-            return m->selectloopReturnValue;
-        }
-
-        int nfds;
-        fd_set rd, wd;
-        FD_ZERO(&rd);
-        FD_ZERO(&wd);
-
-        // Walk the netcon map and set up the read and write fd_sets
-        // for select()
-        nfds = 0;
-        for (auto& entry : m->polldata) {
-            NetconP& pll = entry.second;
-            int fd  = entry.first;
-            LOGDEB2("Selectloop: fd " << fd << " flags 0x"  <<
-                    pll->m_wantedEvents << "\n");
-            if (pll->m_wantedEvents & Netcon::NETCONPOLL_READ) {
-                FD_SET(fd, &rd);
-                nfds = std::max(nfds, fd + 1);
-            }
-            if (pll->m_wantedEvents & Netcon::NETCONPOLL_WRITE) {
-                FD_SET(fd, &wd);
-                nfds = std::max(nfds, fd + 1);
-            }
-        }
-
-        if (nfds == 0) {
-            // This should never happen in a server as we should at least
-            // always monitor the main listening server socket. For a
-            // client, it's up to client code to avoid or process this
-            // condition.
-
-            // Just in case there would still be open fds in there
-            // (with no r/w flags set). Should not be needed, but safer
-            m->polldata.clear();
-            LOGDEB1("Netcon::selectloop: no fds\n");
-            return 0;
-        }
-
-        LOGDEB2("Netcon::selectloop: selecting, nfds = " << nfds << "\n");
-
-        // Compute the next timeout according to what might need to be
-        // done apart from waiting for data
-        struct timeval tv;
-        m->periodictimeout(&tv);
-        // Wait for something to happen
-        int ret = select(nfds, &rd, &wd, nullptr, &tv);
-        LOGDEB2("Netcon::selectloop: nfds " << nfds <<
-                " select returns " << ret << "\n");
-        if (ret < 0) {
-            LOGSYSERR("Netcon::selectloop", "select", "");
-            return -1;
-        }
-        if (m->periodicmillis > 0 && m->maybecallperiodic() <= 0) {
-            return 1;
-        }
-
-        // Timeout, do it again.
-        if (ret == 0) {
-            continue;
-        }
-
-        // Select returned > 0: at least one fd must be ready. Sweep the fd
-        // table and act on the ready ones.
-        // We don't start the fd sweep at 0, else some fds would be advantaged.
-        // Note that we do an fd sweep, not a map sweep. This is
-        // inefficient because the fd array may be very sparse. Otoh, the
-        // map may change between 2 sweeps, so that we'd have to be smart
-        // with the iterator. As the cost per unused fd is low (just 2 bit
-        // flag tests), we keep it like this for now
-        if (m->placetostart >= nfds) {
-            m->placetostart = 0;
-        }
-        int i, fd;
-        int activefds = 0;
-        for (i = 0, fd = m->placetostart; i < nfds; i++, fd++) {
-            if (fd >= nfds) {
-                fd = 0;
-            }
-
-            int canread = FD_ISSET(fd, &rd);
-            int canwrite = FD_ISSET(fd, &wd);
-            bool none = !canread && !canwrite;
-            LOGDEB2("Netcon::selectloop: fd " << fd << " "  << 
-                    (none ? "blocked" : "can") << " "  << 
-                    (canread ? "read" : "") << " "  << 
-                    (canwrite ? "write" : "") << "\n");
-            if (none) {
-                continue;
-            }
-
-            auto it = m->polldata.find(fd);
-            if (it == m->polldata.end()) {
-                // This should never happen, because we only set our
-                // own fds in the mask !
-                LOGERR("Netcon::selectloop: fd "  << fd << " not found\n");
-                continue;
-            }
-            activefds++;
-            // Next start will be one beyond last serviced (modulo nfds)
-            m->placetostart = fd + 1;
-
-            NetconP& pll = it->second;
-            if (canread && pll->cando(Netcon::NETCONPOLL_READ) <= 0) {
-                pll->m_wantedEvents &= ~Netcon::NETCONPOLL_READ;
-            }
-            if (canwrite && pll->cando(Netcon::NETCONPOLL_WRITE) <= 0) {
-                pll->m_wantedEvents &= ~Netcon::NETCONPOLL_WRITE;
-            }
-            if (!(pll->m_wantedEvents &
-                  (Netcon::NETCONPOLL_WRITE | Netcon::NETCONPOLL_READ))) {
-                LOGDEB0("Netcon::selectloop: fd " << it->first << " has 0x"
-                        << it->second->m_wantedEvents << " mask, erasing\n");
-                m->polldata.erase(it);
-            }
-        } // fd sweep
-
-        if (ret > 0 && activefds != ret) {
-            LOGERR("Select returned " << ret << " not equal to " <<
-                   activefds << " active fd found\n");
-            return -1;
-        }
-    } // forever loop
-    LOGERR("SelectLoop::doLoop: got out of loop !\n");
-    return -1;
-}
-
-#else // -> Using kqueue: use select()
-
+#ifdef HAVE_KQUEUE
 int SelectLoop::doLoop()
 {
     for (;;) {
@@ -419,8 +299,7 @@ int SelectLoop::doLoop()
         events.resize(nfds);
         LOGDEB1("Netcon::selectloop: kevent(), nfds = " << nfds << "\n");
         int ret = kevent(m->kq, 0, 0, &events[0], events.size(), &ts);
-        LOGDEB1("Netcon::selectloop: nfds " << nfds <<
-                " kevent returns " << ret << "\n");
+        LOGDEB1("Netcon::selectloop: nfds " << nfds << " kevent returns " << ret << "\n");
         if (ret < 0) {
             LOGSYSERR("Netcon::selectloop", "kevent", "");
             return -1;
@@ -437,41 +316,50 @@ int SelectLoop::doLoop()
             struct kevent& ev = events[i];
             if (ev.flags & EV_ERROR) {
                 LOGSYSERR("Netcon::selectLoop", "kevent", "");
-                LOGERR("Netcon::selectLoop: event error: " <<
-                       strerror(ev.data));
+                LOGERR("Netcon::selectLoop: event error: " << strerror(ev.data));
                 return -1;
             }
             int canread = ev.filter == EVFILT_READ;
             int canwrite = ev.filter == EVFILT_WRITE; 
             bool none = !canread && !canwrite;
             LOGDEB1("Netcon::selectloop: fd " << int(ev.ident) << " "  << 
-                    (none ? "blocked" : "can") << " "  << 
-                    (canread ? "read" : "") << " "  << 
+                    (none ? "blocked" : "can") << " "  <<  (canread ? "read" : "") << " "  << 
                     (canwrite ? "write" : "") << "\n");
             if (none) {
-                LOGERR("Kevent returned unknown filter " << ev.filter <<endl);
+                LOGERR("Kevent returned unknown filter " << ev.filter <<'\n');
                 continue;
             }
 
             auto it = m->polldata.find(int(ev.ident));
             if (it == m->polldata.end()) {
-                LOGERR("Netcon::selectloop: fd " << int(ev.ident) <<
-                       " not found\n");
+                LOGERR("Netcon::selectloop: fd " << int(ev.ident) << " not found\n");
                 continue;
             }
-            NetconP& pll = it->second;
-            if (canread && pll->cando(Netcon::NETCONPOLL_READ) <= 0) {
-                pll->setselevents(pll->getselevents() &
-                                  ~Netcon::NETCONPOLL_READ);
+            if (canread) {
+                int r = it->second->cando(Netcon::NETCONPOLL_READ);
+                // The callback may have removed the connection
+                if ((it = m->polldata.find(int(ev.ident))) == m->polldata.end()) {
+                    LOGDEB0("Netcon::selectloop: fd " << int(ev.ident) << " is gone\n");
+                    continue;
+                }
+                if (r <= 0) {
+                    it->second->setselevents(it->second->getselevents() & ~Netcon::NETCONPOLL_READ);
+                }
             }
-            if (canwrite && pll->cando(Netcon::NETCONPOLL_WRITE) <= 0) {
-                pll->setselevents(pll->getselevents() &
-                                  ~Netcon::NETCONPOLL_WRITE);
+            if (canwrite) {
+                int r = it->second->cando(Netcon::NETCONPOLL_WRITE);
+                if ((it = m->polldata.find(int(ev.ident))) == m->polldata.end()) {
+                    LOGDEB0("Netcon::selectloop: fd " << int(ev.ident) << " is gone\n");
+                    continue;
+                }
+                if (r <= 0) {
+                    it->second->setselevents(it->second->getselevents() & ~Netcon::NETCONPOLL_WRITE);
+                }
             }
-            if (!(pll->getselevents() &
+            if (!(it->second->getselevents() &
                   (Netcon::NETCONPOLL_WRITE | Netcon::NETCONPOLL_READ))) {
-                LOGDEB0("Netcon::selectloop: fd " << it->first << " has 0x"
-                        << it->second->getselevents() << " mask, erasing\n");
+                LOGDEB0("Netcon::selectloop: fd " << it->first << " has 0x" << std::hex << 
+                        << it->second->getselevents() << std::dec << " mask, erasing\n");
                 m->polldata.erase(it);
             }
         } // fd sweep
@@ -481,13 +369,296 @@ int SelectLoop::doLoop()
     return -1;
 }
 
-#endif // kqueue version
+#elif defined(HAVE_POLL)
+
+int SelectLoop::doLoop()
+{
+    std::vector<struct pollfd> events;
+    for (;;) {
+        if (m->selectloopDoReturn) {
+            m->selectloopDoReturn = false;
+            LOGDEB("Netcon::selectloop: returning on request\n");
+            return m->selectloopReturnValue;
+        }
+
+        // Check that we do have something to wait for.
+        int nfds = 0;
+        if (m->polldata.size() > events.size())
+            events.resize(m->polldata.size());
+        for (auto& entry : m->polldata) {
+            events[nfds].fd = entry.first;
+            events[nfds].revents = 0;
+            events[nfds].events = 0;
+            NetconP& pll = entry.second;
+            if (pll->m_wantedEvents & Netcon::NETCONPOLL_READ) {
+                events[nfds].events = POLLIN;
+            }
+            if (pll->m_wantedEvents & Netcon::NETCONPOLL_WRITE) {
+                events[nfds].events |= POLLOUT;
+            }
+            nfds++;
+        }
+        if (nfds == 0) {
+            // This should never happen in a server as we should at least always monitor the main
+            // listening server socket. For a client, it's up to client code to avoid or process
+            // this condition.
+
+            // Just in case there would still be open fds in there (with no r/w flags set). Should
+            // not be needed, but safer
+            m->polldata.clear();
+            LOGDEB1("Netcon::selectloop: no fds\n");
+            return 0;
+        }
+
+        // Compute the next timeout according to what might need to be done apart from waiting for
+        // data
+        struct timespec ts;
+        m->periodictimeout(&ts);
+        if (ts.tv_sec > INT_MAX / 1000) {
+            LOGERR("Excessive timeout " << ts.tv_sec << '\n');
+            ts.tv_sec = INT_MAX / 1000;
+        }
+        int milliseconds = ts.tv_sec * 1000 + ts.tv_nsec / (1000*1000);
+
+        // Wait for something to happen
+        LOGDEB1("Netcon::selectloop: poll(), nfds = " << nfds << "\n");
+        int ret = poll(&events[0], nfds, milliseconds);
+        LOGDEB1("Netcon::selectloop: nfds " << nfds <<" poll returns " << ret << "\n");
+        if (ret < 0) {
+            LOGSYSERR("Netcon::selectloop", "poll", "");
+            return -1;
+        }
+        if (m->periodicmillis > 0 && m->maybecallperiodic() <= 0) {
+            LOGDEB1("Netcon::selectloop: return on periodic\n");
+            return 1;
+        }
+        if (ret == 0) {
+            // Timeout, do it again.
+            LOGDEB1("Netcon::selectloop: timeout, do it again\n");
+            continue;
+        }
+ 
+        for (int i = 0; i < nfds; i++) {
+            struct pollfd& ev = events[i];
+            if (ev.revents == 0) {
+                continue;
+            }
+
+            // POLLHUP (peer gone) and POLLERR are handled as "can read", so
+            // that cando() gets a chance to see the EOF or the error. POLLNVAL
+            // (fd closed behind our back) is handled by dropping the entry.
+            // Error-only events must not be ignored: the fd would never be
+            // serviced or removed and poll() would return immediately forever.
+            int canread = ev.revents & (POLLIN | POLLHUP | POLLERR);
+            int canwrite = ev.revents & POLLOUT;
+            bool none = !canread && !canwrite;
+            LOGDEB1("Netcon::selectloop: fd " << ev.fd << " "  << 
+                   (none ? "blocked" : "can") << " "  <<  (canread ? "read" : "") << " "  << 
+                   (canwrite ? "write" : "") << " revents 0x" <<
+                   std::hex << ev.revents << std::dec << "\n");
+
+            auto it = m->polldata.find(ev.fd);
+            if (it == m->polldata.end()) {
+                LOGERR("Netcon::selectloop: fd " << ev.fd << " not found\n");
+                continue;
+            }
+            if (ev.revents & POLLNVAL) {
+                LOGERR("Netcon::selectLoop: invalid fd " << ev.fd << ", removing\n");
+                m->polldata.erase(it);
+                continue;
+            }
+            if (none) {
+                continue;
+            }
+
+            if (canread) {
+                int r = it->second->cando(Netcon::NETCONPOLL_READ);
+                // cando() callback could have removed the entry
+                if ((it = m->polldata.find(ev.fd)) == m->polldata.end()) {
+                    LOGDEB0("Netcon::selectloop: fd " << ev.fd << " is gone\n");
+                    continue;
+                }
+                if (r <= 0) {
+                    it->second->setselevents(it->second->getselevents() & ~Netcon::NETCONPOLL_READ);
+                }
+            }
+            if (canwrite) {
+                int r = it->second->cando(Netcon::NETCONPOLL_WRITE);
+                if ((it = m->polldata.find(ev.fd)) == m->polldata.end()) {
+                    LOGDEB0("Netcon::selectloop: fd " << ev.fd << " is gone\n");
+                    continue;
+                }
+                if (r <= 0) {
+                    it->second->setselevents(it->second->getselevents() & ~Netcon::NETCONPOLL_WRITE);
+                }
+            }
+            if (!(it->second->getselevents() & (Netcon::NETCONPOLL_WRITE|Netcon::NETCONPOLL_READ))) {
+                LOGDEB0("Netcon::selectloop: fd " << it->first << " has 0x" << std::hex <<
+                        it->second->getselevents() << std::dec << " mask, erasing\n");
+                m->polldata.erase(it);
+            }
+        } // fd sweep
+
+    } // forever loop
+    LOGERR("SelectLoop::doLoop: got out of loop !\n");
+    return -1;
+}
+
+#else // Not using kqueue or poll: use select()
+
+int SelectLoop::doLoop()
+{
+    for (;;) {
+        if (m->selectloopDoReturn) {
+            m->selectloopDoReturn = false;
+            LOGDEB("Netcon::selectloop: returning on request\n");
+            return m->selectloopReturnValue;
+        }
+
+        int nfds;
+        fd_set rd, wd;
+        FD_ZERO(&rd);
+        FD_ZERO(&wd);
+
+        // Walk the netcon map and set up the read and write fd_sets
+        // for select()
+        nfds = 0;
+        for (auto& entry : m->polldata) {
+            NetconP& pll = entry.second;
+            int fd  = entry.first;
+            LOGDEB2("Selectloop: fd " << fd << " flags 0x"  << pll->m_wantedEvents << "\n");
+            if (pll->m_wantedEvents & Netcon::NETCONPOLL_READ) {
+                FD_SET(fd, &rd);
+                nfds = std::max(nfds, fd + 1);
+            }
+            if (pll->m_wantedEvents & Netcon::NETCONPOLL_WRITE) {
+                FD_SET(fd, &wd);
+                nfds = std::max(nfds, fd + 1);
+            }
+        }
+
+        if (nfds == 0) {
+            // This should never happen in a server as we should at least
+            // always monitor the main listening server socket. For a
+            // client, it's up to client code to avoid or process this
+            // condition.
+
+            // Just in case there would still be open fds in there
+            // (with no r/w flags set). Should not be needed, but safer
+            m->polldata.clear();
+            LOGDEB1("Netcon::selectloop: no fds\n");
+            return 0;
+        }
+
+        LOGDEB2("Netcon::selectloop: selecting, nfds = " << nfds << "\n");
+
+        // Compute the next timeout according to what might need to be
+        // done apart from waiting for data
+        struct timeval tv;
+        m->periodictimeout(&tv);
+        // Wait for something to happen
+        int ret = select(nfds, &rd, &wd, nullptr, &tv);
+        LOGDEB2("Netcon::selectloop: nfds " << nfds << " select returns " << ret << "\n");
+        if (ret < 0) {
+            LOGSYSERR("Netcon::selectloop", "select", "");
+            return -1;
+        }
+        if (m->periodicmillis > 0 && m->maybecallperiodic() <= 0) {
+            return 1;
+        }
+
+        // Timeout, do it again.
+        if (ret == 0) {
+            continue;
+        }
+
+        // Select returned > 0: at least one fd must be ready. Sweep the fd
+        // table and act on the ready ones.
+        // We don't start the fd sweep at 0, else some fds would be advantaged.
+        // Note that we do an fd sweep, not a map sweep. This is
+        // inefficient because the fd array may be very sparse. Otoh, the
+        // map may change between 2 sweeps, so that we'd have to be smart
+        // with the iterator. As the cost per unused fd is low (just 2 bit
+        // flag tests), we keep it like this for now
+        if (m->placetostart >= nfds) {
+            m->placetostart = 0;
+        }
+        int i, fd;
+        int activefds = 0;
+        for (i = 0, fd = m->placetostart; i < nfds; i++, fd++) {
+            if (fd >= nfds) {
+                fd = 0;
+            }
+
+            int canread = FD_ISSET(fd, &rd);
+            int canwrite = FD_ISSET(fd, &wd);
+            bool none = !canread && !canwrite;
+            LOGDEB2("Netcon::selectloop: fd " << fd << " "  << 
+                    (none ? "blocked" : "can") << " "  <<  (canread ? "read" : "") << " "  << 
+                    (canwrite ? "write" : "") << "\n");
+            if (none) {
+                continue;
+            }
+
+            auto it = m->polldata.find(fd);
+            if (it == m->polldata.end()) {
+                // This should never happen, because we only set our
+                // own fds in the mask !
+                LOGERR("Netcon::selectloop: fd "  << fd << " not found\n");
+                continue;
+            }
+            activefds++;
+            // Next start will be one beyond last serviced (modulo nfds)
+            m->placetostart = fd + 1;
+
+            if (canread) {
+                int r = it->second->cando(Netcon::NETCONPOLL_READ);
+                // The callback may have removed the connection
+                if ((it = m->polldata.find(fd)) == m->polldata.end()) {
+                    LOGDEB0("Netcon::selectloop: fd " << fd << " is gone\n");
+                    continue;
+                }
+                if (r <= 0) {
+                    it->second->m_wantedEvents &= ~Netcon::NETCONPOLL_READ;
+                }
+            }
+            if (canwrite) {
+                int r = it->second->cando(Netcon::NETCONPOLL_WRITE);
+                if ((it = m->polldata.find(fd)) == m->polldata.end()) {
+                    LOGDEB0("Netcon::selectloop: fd " << fd << " is gone\n");
+                    continue;
+                }
+                if (r <= 0) {
+                    it->second->m_wantedEvents &= ~Netcon::NETCONPOLL_WRITE;
+                }
+            }
+            if (!(it->second->m_wantedEvents &
+                  (Netcon::NETCONPOLL_WRITE | Netcon::NETCONPOLL_READ))) {
+                LOGDEB0("Netcon::selectloop: fd " << it->first << " has 0x" << std::hex << 
+                        << it->second->m_wantedEvents << std::dec << " mask, erasing\n");
+                m->polldata.erase(it);
+            }
+        } // fd sweep
+
+        // Note that this "sanity check" can fail if a cando() callback removes *another* fd which
+        // was also ready
+        if (ret > 0 && activefds != ret) {
+            LOGERR("Select returned " << ret << " not equal to " <<
+                   activefds << " active fd found\n");
+            return -1;
+        }
+    } // forever loop
+    LOGERR("SelectLoop::doLoop: got out of loop !\n");
+    return -1;
+}
+
+#endif // selectloop: select version
 
 int SelectLoop::Internal::setselevents(int fd, int events)
 {
     PRETEND_USE(fd);
     PRETEND_USE(events);
-#ifdef HAVE_KQUEUE
+#if defined(HAVE_KQUEUE)
     auto it = polldata.find(fd);
     if (it == polldata.end()) {
         return -1;
@@ -552,8 +723,7 @@ int SelectLoop::remselcon(NetconP con)
     m->setselevents(con, 0);
     auto it = m->polldata.find(con->m_fd);
     if (it == m->polldata.end()) {
-        LOGDEB1("Netcon::remselcon: con not found for fd " << 
-                con->m_fd << "\n");
+        LOGDEB1("Netcon::remselcon: con not found for fd " << con->m_fd << "\n");
         return -1;
     }
     con->setloop(nullptr);
@@ -566,10 +736,6 @@ int SelectLoop::remselcon(NetconP con)
 Netcon::~Netcon()
 {
     closeconn();
-    if (m_peer) {
-        free(m_peer);
-        m_peer = nullptr;
-    }
 }
 
 void Netcon::closeconn()
@@ -584,14 +750,6 @@ void Netcon::closeconn()
 char *Netcon::sterror()
 {
     return strerror(errno);
-}
-
-void Netcon::setpeer(const char *hostname)
-{
-    if (m_peer) {
-        free(m_peer);
-    }
-    m_peer = strdup(hostname);
 }
 
 int Netcon::settcpnodelay(int on)
@@ -637,15 +795,13 @@ int Netcon::setselevents(int events)
 // Data socket (NetconData) methods
 
 NetconData::NetconData(bool cancellable)
-    : m_buf(nullptr), m_bufbase(nullptr), m_bufbytes(0), m_bufsize(0), m_wkfds{-1,-1}
 {
     if (cancellable) {
         if (pipe(m_wkfds) < 0) {
             LOGSYSERR("NetconData::NetconData", "pipe", "");
             m_wkfds[0] = m_wkfds[1] = -1;
         }
-        LOGDEB2("NetconData:: m_wkfds[0] " << m_wkfds[0] << " m_wkfds[1] " <<
-               m_wkfds[1] << endl);
+        LOGDEB2("NetconData:: m_wkfds[0] " << m_wkfds[0] << " m_wkfds[1] " << m_wkfds[1] << '\n');
         for (int i = 0; i < 2; i++) {
             int flags = fcntl(m_wkfds[i], F_GETFL, 0);
             fcntl(m_wkfds[i], F_SETFL, flags | O_NONBLOCK);
@@ -667,8 +823,7 @@ NetconData::~NetconData()
 
 int NetconData::send(const char *buf, int cnt, int expedited)
 {
-    LOGDEB2("NetconData::send: fd " << m_fd << " cnt " << cnt <<
-            " expe " << expedited << "\n");
+    LOGDEB2("NetconData::send: fd " << m_fd << " cnt " << cnt << " expe " << expedited << "\n");
     int flag = 0;
     if (m_fd < 0) {
         LOGERR("NetconData::send: connection not opened\n");
@@ -697,7 +852,7 @@ int NetconData::send(const char *buf, int cnt, int expedited)
 void NetconData::cancelReceive()
 {
     if (m_wkfds[1] >= 0) {
-        LOGDEB2("NetconData::cancelReceive: writing to " << m_wkfds[1] << endl);
+        LOGDEB2("NetconData::cancelReceive: writing to " << m_wkfds[1] << '\n');
         // We can't do a thing about the ::write return value, the
         // following nonsense is for cancelling warnings
         int ret = ::write(m_wkfds[1], "!", 1);
@@ -719,7 +874,7 @@ int NetconData::receive(char *buf, int cnt, int timeo)
     int fromibuf = 0;
     // Get whatever might have been left in the buffer by a previous
     // getline, except if we're called to fill the buffer of course
-    if (m_buf && m_bufbytes > 0 && (buf < m_buf || buf > m_buf + m_bufsize)) {
+    if (m_buf && m_bufbytes > 0 && (buf < m_buf || buf >= m_buf + m_bufsize)) {
         fromibuf = std::min(m_bufbytes, cnt);
         memcpy(buf, m_bufbase, fromibuf);
         m_bufbytes -= fromibuf;
@@ -732,21 +887,50 @@ int NetconData::receive(char *buf, int cnt, int timeo)
     }
 
     if (timeo > 0) {
+        int ret;
+        bool cancellable = (m_wkfds[0] >= 0);
+#ifdef HAVE_POLL
+        int timeout = timeo * 1000;
+        std::vector<struct pollfd> pollfds(cancellable ? 2 : 1);
+        pollfds[0].fd = m_fd;
+        pollfds[0].events = POLLIN;
+        pollfds[0].revents = 0;
+        if (cancellable) {
+            pollfds[1].fd = m_wkfds[0];
+            pollfds[1].events = POLLIN;
+            pollfds[1].revents = 0;
+        }
+        ret = poll(&pollfds[0], cancellable ? 2 : 1, timeout); 
+        if (cancellable && (pollfds[1].revents & POLLIN)) {
+            char b[100];
+            // We can't do a thing about the return value, the
+            // following nonsense is for cancelling warnings
+            int ret = ::read(m_wkfds[0], b, 100);
+            PRETEND_USE(ret);
+            return Cancelled;
+        }
+        // Readable, or in error/hangup state: let read() below deliver the
+        // data, the EOF or the error. Only a real timeout (no relevant bit
+        // set) is reported as such.
+        if (!(pollfds[0].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL))) {
+            m_didtimo = 1;
+            return TimeoutOrError;
+        }
+#else
         struct timeval tv;
         tv.tv_sec = timeo;
         tv.tv_usec =  0;
         fd_set rd;
         FD_ZERO(&rd);
         FD_SET(m_fd, &rd);
-        bool cancellable = (m_wkfds[0] >= 0);
         if (cancellable) {
-            LOGDEB2("NetconData::receive: cancel fd " << m_wkfds[0] << endl);
+            LOGDEB2("NetconData::receive: cancel fd " << m_wkfds[0] << '\n');
             FD_SET(m_wkfds[0], &rd);
         }
         int nfds = std::max(m_fd, m_wkfds[0]) + 1;
 
-        int ret = select(nfds, &rd, nullptr, nullptr, &tv);
-        LOGDEB2("NetconData::receive: select returned " << ret << endl);
+        ret = select(nfds, &rd, nullptr, nullptr, &tv);
+        LOGDEB2("NetconData::receive: select returned " << ret << '\n');
         
         if (cancellable && FD_ISSET(m_wkfds[0], &rd)) {
             char b[100];
@@ -761,7 +945,7 @@ int NetconData::receive(char *buf, int cnt, int timeo)
             m_didtimo = 1;
             return TimeoutOrError;
         }
-
+#endif
         if (ret < 0) {
             LOGSYSERR("NetconData::receive", "select", "");
             m_didtimo = 0;
@@ -811,8 +995,7 @@ int NetconData::doreceive(char *buf, int cnt, int timeo)
 static const int defbufsize = 200;
 int NetconData::getline(char *buf, int cnt, int timeo)
 {
-    LOGDEB2("NetconData::getline: cnt " << cnt << ", timeo " << 
-            timeo << "\n");
+    LOGDEB2("NetconData::getline: cnt " << cnt << ", timeo " << timeo << "\n");
     if (nullptr == m_buf) {
         if ((m_buf = (char *)malloc(defbufsize)) == nullptr) {
             LOGSYSERR("NetconData::getline: Out of mem", "malloc", "");
@@ -869,10 +1052,9 @@ int NetconData::getline(char *buf, int cnt, int timeo)
     }
 }
 
-// Called when selectloop detects that data can be read or written on
-// the connection. The user callback would normally have been set
-// up. If it is, call it and return. Else, perform housecleaning: read
-// and discard.
+// Called when selectloop detects that data can be read or written on the connection. The user
+// callback would normally have been set up. If it is, call it and return. Else, perform
+// housecleaning: read and discard.
 int NetconData::cando(Netcon::Event reason)
 {
     LOGDEB2("NetconData::cando\n");
@@ -964,6 +1146,14 @@ int NetconCli::openconn(const char *host, unsigned int port, int timeo)
                 goto out;
             }
             if (select1(m_fd, timeo, 1) == 1) {
+                int error = 0;
+                socklen_t len = sizeof(error);
+                int ret1 = getsockopt(m_fd, SOL_SOCKET, SO_ERROR, &error, &len);
+                if (ret1 < 0 || error) {
+                    LOGERR("NetconCli::openconn: socket error getsockopt ret " << ret1
+                           << " error " << error << " (" << strerror(error) << ")\n");
+                    goto out;
+                }
                 goto connectok;
             }
         }
@@ -1261,8 +1451,8 @@ NetconServLis::accept(int timeo)
     // Retrieve peer's host name. Errors are non fatal
     if (m_serv.empty() || m_serv[0] != '/') {
         struct hostent *hp;
-        if ((hp = gethostbyaddr((char *) & (who.sin_addr),
-                                sizeof(struct in_addr), AF_INET)) == nullptr) {
+        if ((hp = gethostbyaddr(
+                 (char *)&(who.sin_addr), sizeof(struct in_addr), AF_INET)) == nullptr) {
             LOGERR("NetconServLis::accept: gethostbyaddr failed for addr 0x" <<
                    who.sin_addr.s_addr << "\n");
             con->setpeer(inet_ntoa(who.sin_addr));
@@ -1274,12 +1464,10 @@ NetconServLis::accept(int timeo)
     }
 
     LOGDEB2("NetconServLis::accept: setting keepalive\n");
-    if (setsockopt(newfd, SOL_SOCKET, SO_KEEPALIVE,
-                   (char *)&one, sizeof(one)) < 0) {
+    if (setsockopt(newfd, SOL_SOCKET, SO_KEEPALIVE, (char *)&one, sizeof(one)) < 0) {
         LOGSYSERR("NetconServLis::accept", "setsockopt", "KEEPALIVE");
     }
-    LOGDEB2("NetconServLis::accept: got connect from " << con->getpeer() << 
-            "\n");
+    LOGDEB2("NetconServLis::accept: got connect from " << con->getpeer() << "\n");
 
 out:
     if (nullptr == con && newfd >= 0) {
@@ -1320,8 +1508,7 @@ NetconServLis::checkperms(void *cl, int)
             return (0);
         }
     }
-    LOGERR("NetconServLis::checkperm: connection from bad address 0x" <<
-           ip_addr << "\n");
+    LOGERR("NetconServLis::checkperm: connection from bad address 0x" << ip_addr << "\n");
     return -1;
 }
 #endif /* NETCON_ACCESSCONTROL */
