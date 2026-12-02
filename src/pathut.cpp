@@ -199,7 +199,15 @@ void MapWinFindDataToStat(const WIN32_FIND_DATA *fd, struct PathStat *pstp)
         pstp->pst_mode |= S_IFREG | 0644; 
     }
     pstp->pst_mtime = FileTimeToUnixTime(&fd->ftLastWriteTime);
+    // Recoll on windows used to copy mtime into ctime after running stat. We have no use
+    // for ctime as it never changes.
+    // This routine appeared in Recoll version 1.43.13 and did not copy mtime to ctime (bug)
+    // This was fixed in versions > 1.46.0 (excluded). 
+#ifdef BUILDING_RECOLL
+    pstp->pst_btime = pstp->pst_ctime = pstp->pst_mtime;
+#else
     pstp->pst_btime = pstp->pst_ctime = FileTimeToUnixTime(&fd->ftCreationTime);
+#endif
     // Read-only check
     if (fd->dwFileAttributes & FILE_ATTRIBUTE_READONLY) {
         pstp->pst_mode &= ~0222; // Remove write permissions
