@@ -442,7 +442,7 @@ int ContentDirectory::actBrowse(const SoapIncoming& sc, SoapOutgoing& data)
 
     // Go fetch
     vector<UpSong> entries;
-    size_t totalmatches = 0;
+    int totalmatches = 0;
     if (!in_ObjectID.compare("0")) {
         // Root directory: we do this ourselves
         if (bf == CDPlugin::BFChildren) {
@@ -458,6 +458,10 @@ int ContentDirectory::actBrowse(const SoapIncoming& sc, SoapOutgoing& data)
         if (plg) {
             totalmatches = plg->browse(in_ObjectID, in_StartingIndex, in_RequestedCount, entries,
                                        sortcrits, bf);
+            if (totalmatches < 0) {
+                LOGERR("ContentDirectory::Browse: unknown or disabled app: [" << app << "]\n");
+                return UPNP_E_INTERNAL_ERROR;
+            }
         } else {
             LOGERR("ContentDirectory::Browse: unknown or disabled app: [" << app << "]\n");
             return UPNP_E_INVALID_PARAM;
