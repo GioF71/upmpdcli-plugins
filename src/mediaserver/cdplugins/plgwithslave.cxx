@@ -28,6 +28,7 @@
 
 #include <string.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <json/json.h>
 #include <libupnpp/log.hxx>
 
@@ -642,7 +643,7 @@ static int errorEntries(const string& pid, vector<UpSong>& entries)
 //   If the CDS cannot compute TotalMatches and NumberReturned is equal to zero,
 //     then the CDS should return an error code 720.
 int PlgWithSlave::browse(const string& objid, int stidx, int cnt, vector<UpSong>& retsongs,
-                         const vector<string>& sortcrits, BrowseFlag flg)
+                         uint32_t& updateid, const vector<string>& sortcrits, BrowseFlag flg)
 {
     std::unique_lock<std::mutex> lock(m->mutex);
     LOGDEB("PlgWithSlave::browse: offset " << stidx << " cnt " << cnt << "\n");
@@ -711,7 +712,14 @@ int PlgWithSlave::browse(const string& objid, int stidx, int cnt, vector<UpSong>
         total = atoi(itc->second.c_str());
         LOGDEB("PlgWithSlave::browse: got result total " << total << "\n");
     }
-    
+    updateid = 0;
+    itc = res.find("updateid");
+    if (itc != res.end()) {
+        unsigned long tmp = strtoul(itc->second.c_str(), nullptr, 10);
+        if (ULONG_MAX != tmp) {
+            updateid = (tmp < UINT_MAX) ? (uint32_t)tmp : tmp % UINT_MAX;
+        }
+    }
     if (flg == CDPlugin::BFChildren) {
         vector<UpSong> results;
         jsonToUpSongs(ite->second, results);
