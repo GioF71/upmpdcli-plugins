@@ -35,8 +35,8 @@ public:
     RenderingControl(UpMpd *dev, UpMpdMediaRenderer*udev, bool noev);
 
     virtual bool getEventData(bool all, std::vector<std::string>& names, 
-                              std::vector<std::string>& values);
-    virtual const std::string serviceErrString(int) const;
+                              std::vector<std::string>& values) override;
+    virtual const std::string serviceErrString(int) const override;
     void onMpdEvent(const MpdStatus*);
 
 private:
