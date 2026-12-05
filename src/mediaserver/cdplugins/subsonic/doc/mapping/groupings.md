@@ -3,12 +3,15 @@
 ## Keys
 
 Each of the keys of this sample file refer to a `grouping` value, and the key itself is used as that grouping value unless the entry defines its own `value` element.
+The `value` element can be either a single string or a list of strings; when it is a list, the `set` and `unset` actions of the entry are applied to every listed value.
+Values are trimmed, and empty values are ignored.
 
 ## Remove unwanted grouping
 
 You might have some files tagged with something not appropriate in the `grouping` tag.
 In my case, I had some files with something wrong in the grouping tags, such as a genre, say `Pop`.
 In order to fix this, you can create an entry with a `value` element holding the unwanted value, and tell the mapper to delete that `grouping` unconditionally.
+To remove several groupings in one go, set `value` to a list of strings, as in the `Remove unwanted groupings` entry of the sample below.
 
 ## Match criterias and assign a grouping
 
@@ -40,6 +43,25 @@ Multiple `what` values and multiple `match_mode` matchers inside one entry, as w
 
 Entries are processed in this order: `album_by_mbid` mappings first (this requires the album to have a musicbrainz id), then the `match` entries under `set`, then those under `unset`. The resulting list of groupings is deduplicated.
 
+## Multiple grouping values in one entry
+
+When the same rule should apply to more than one grouping, use a list of strings for the entry's `value`.
+All actions of the entry (`unconditionally`, `album_by_mbid` and `match`) then operate on every value in the list.
+The `value` of a `match` entry is always a single string; the list form is only supported for the entry's top-level `value`.
+For example, this entry removes `Pop` and `Rock` from every album:
+
+```json
+"Remove Pop and Rock": {
+    "value": [
+        "Pop",
+        "Rock"
+    ],
+    "unset": {
+        "unconditionally": true
+    }
+}
+```
+
 ## Sample configuration file
 
 Remember to set your specific musicbrainz id values.
@@ -47,26 +69,13 @@ The following is just an example.
 
 ```json
 {
-    "Remove Pop": {
-        "value": "Pop",
-        "unset": {
-            "unconditionally": true
-        }
-    },
-    "Remove Rock": {
-        "value": "Rock",
-        "unset": {
-            "unconditionally": true
-        }
-    },
-    "Remove Techno": {
-        "value": "Techno",
-        "unset": {
-            "unconditionally": true
-        }
-    },
-    "Remove HiRes": {
-        "value": "HiRes",
+    "Remove unwanted groupings": {
+        "value": [
+            "Pop",
+            "Rock",
+            "Techno",
+            "HiRes"
+        ],
         "unset": {
             "unconditionally": true
         }

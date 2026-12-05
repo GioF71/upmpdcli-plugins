@@ -203,6 +203,8 @@ class AlbumPropertyKey(Enum):
         key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE)
     DECADE = _AlbumPropertyKeyData(display_value="Decade")
     YEAR = _AlbumPropertyKeyData(display_value="Year")
+    ALBUM_ARTIST_WORD_INITIAL_F1 = _AlbumPropertyKeyData(display_value="Album Artist (word first)")
+    ALBUM_ARTIST_WORD_INITIAL_F2 = _AlbumPropertyKeyData(display_value="Album Artist (word first two)")
     ALBUM_ARTIST = _AlbumPropertyKeyData(display_value="Album Artist")
     ALBUM_ARTIST_ID = _AlbumPropertyKeyData(display_value="Album Artist (id)", hidden=True)
     ARTIST = _AlbumPropertyKeyData(display_value="Artist")
@@ -214,8 +216,6 @@ class AlbumPropertyKey(Enum):
     ALBUM_TITLE_TRACK_COUNT = _AlbumPropertyKeyData(display_value="Album Title [tracks]")
     ALBUM_TITLE_TRACK_COUNT_DURATION = _AlbumPropertyKeyData(display_value="Album Title [duration & tracks]")
     ALBUM_TITLE_TRACK_STRUCTURE_HASH = _AlbumPropertyKeyData(display_value="Album Title [structural hash]")
-    ARTIST_CONTRIBUTOR = _AlbumPropertyKeyData(display_value="Artist/Contributor")
-    ARTIST_CONTRIBUTOR_ID = _AlbumPropertyKeyData(display_value="Artist/Contributor (id)", hidden=True)
     CONTRIBUTOR = _AlbumPropertyKeyData(display_value="Contributor")
     CONTRIBUTOR_ID = _AlbumPropertyKeyData(display_value="Contributor (id)", hidden=True)
     RELEASE_TYPE = _AlbumPropertyKeyData(display_value="Release Type")
@@ -464,10 +464,6 @@ class AlbumPropertyKeySelectionRequirement(Enum):
     ARTIST_ID_REQUIRES = _AlbumPropertyKeySelectionRequirementData(
         property_key=AlbumPropertyKey.ARTIST_ID,
         req_value_on_keys=[AlbumPropertyKey.ARTIST])
-
-    ARTIST_CONTRIBUTOR_ID_REQUIRES = _AlbumPropertyKeySelectionRequirementData(
-        property_key=AlbumPropertyKey.ARTIST_CONTRIBUTOR_ID,
-        req_value_on_keys=[AlbumPropertyKey.ARTIST_CONTRIBUTOR])
 
     CONTRIBUTOR_ID_REQUIRES = _AlbumPropertyKeySelectionRequirementData(
         property_key=AlbumPropertyKey.CONTRIBUTOR_ID,

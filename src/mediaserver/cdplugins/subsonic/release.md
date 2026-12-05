@@ -1,6 +1,6 @@
 # Subsonic Plugin Release Notes
 
-## Release 0.10.0.rc3 (not yet released)
+## Release 0.10.0.rc4 (not yet released)
 
 ### Important notes
 
@@ -10,17 +10,20 @@
 
 - The subsonic-connector is now embedded as a few changes were needed (normal SDLC would have been too slow)
 - Tags have a description, which will be visible when using upplay
+- Entries have Featured Album, Artist and/or Playlist as metadata when they they use some cover art (available when using upplay)
 - Metadata: avoid to display the same artist twice under distinct tags
 - AlbumMetadata now collects artist musicbrainz id during preloading
 - Persistence: use json array instead of comma separated strings for genre list in album metadata
 - Persistence: use json array instead of comma separated strings for album path in album metadata
 - Show Genres using album browsing instead of subsonic api if preloading is enabled (faster and sorted)
 - Add functionalities for remapping, currently for Genres and Groupings
+- Album Browser: vary representative album per property key without random sort (much faster)
 - Album Browser: support for Groupings
 - Album Browser: avoid to present a key that only has one value, then would select the exact same set of albums
 - Album Browser: allow to define which properties allow the "None" item (by code only for now)
 - Album Browser: Labels presented by occurrence count, descending
 - Album Browser: keys for album with tracks, album with duration, album with tracks and duration, album with hash of track durations
+- Album Browser: browse album artist by initial (by 1 or 2 letters) portion of their words (Pink Floyd -> {"P", "F"}, {"PI", "FL"})
 - Albums: present "Duplicate by Title" and "Duplicate by title/version" entries only if needed
 - Albums: use cover art coming from duplicate albums for "Duplicate by Title/Version" entries
 - Navigable Album: present other albums by the same artist_id and same title (if any)
@@ -42,6 +45,8 @@
 - Song Metadata: also collect song artist along with contributors
 - Artist View: avoid to present an Artist with same name if musicbrainz_id is different
 - Fix saving of album average bitrate
+- Track last played metadata set to "Never" when there is no data, so we get the information in upplay
+- Add year to track metadata (visible on upplay)
 - General code cleanup, fixes and optimizations
 
 ## Release 0.9.18

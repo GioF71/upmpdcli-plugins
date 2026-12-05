@@ -118,7 +118,7 @@ enablealbumpropertykeyhascoverart|Enable the album property key 'Has Cover Art'|
 enablealbumpropertykeyhasmusicbrainz|Enable the album property key 'Has MusicBrainz'|True
 preloadsearchsize|Search count during preload, defaults to 100|50
 preloadlogeverynsearches|How often we want a feedback of what's loading|10
-preloadyieldmillisec|How much to wait in order to allow the main thread and avoid those 'locked database' errors|5
+preloadyieldmillisec|How much to wait in order to allow the main thread and avoid those 'locked database' errors|10
 enableselftesting|Enable automatic self testing (especially useful when developing)|0
 mappingfilegroupings|Use a custom mapping file for groupings|<< None >>
 mappingfilegenres|Use a custom mapping file for genres|<< None >>

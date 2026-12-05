@@ -61,17 +61,20 @@ internet_radio_stations_supported: bool = True
 # end
 
 
-def is_transcode_enabled() -> bool:
-    return (get_config_param_as_str(constants.ConfigParam.TRANSCODE_CODEC) is not None or
-            get_config_param_as_str(constants.ConfigParam.TRANSCODE_MAX_BITRATE) is not None)
+def _is_transcode_enabled() -> bool:
+    c: str | None = get_config_param_as_str(constants.ConfigParam.TRANSCODE_CODEC)
+    b: str | None = get_config_param_as_str(constants.ConfigParam.TRANSCODE_MAX_BITRATE)
+    return ((c is not None and len(c) > 0) or (b is not None and len(b) > 0))
 
 
 def get_transcode_codec() -> str | None:
     transcode_codec: str | None = get_config_param_as_str(constants.ConfigParam.TRANSCODE_CODEC)
-    if transcode_codec:
+    # is transcode codec specified?
+    if transcode_codec is not None and len(transcode_codec) > 0:
+        # go with that configured value
         return transcode_codec
     # only bitrate might be specified, in this case we return a fallback value for transcode codec
-    if is_transcode_enabled():
+    if _is_transcode_enabled():
         return constants.Defaults.FALLBACK_TRANSCODE_CODEC.value
     return None
 
@@ -185,20 +188,21 @@ def get_webserver_path_images_cache() -> list[str]:
     return get_webserver_path_images() + ["cache"]
 
 
-def get_custom_headers() -> dict[str, str | None]:
-    custom_headers: dict[str, str | None] = {}
+def get_custom_headers() -> dict[str, str]:
+    custom_headers: dict[str, str] = {}
     custom_headers_file_name: str | None = get_config_param_as_str(constants.ConfigParam.CUSTOM_HEADERS_FILE_NAME)
     # msgproc.log(f"UpmpdcliSubsonicConfig custom_headers_file_name [{custom_headers_file_name}]")
     if custom_headers_file_name:
         loaded_custom_headers: dict[str, str | None] = dotenv_values(custom_headers_file_name)
-        custom_headers.update(loaded_custom_headers)
+        # dotenv_values() yields None for keys without a value: these are not valid headers.
+        custom_headers.update({k: v for k, v in loaded_custom_headers.items() if v is not None})
     return custom_headers
 
 
 class UpmpdcliSubsonicConfig(Configuration):
 
     def __init__(self):
-        self.__custom_headers: dict[str, str | None] = get_custom_headers()
+        self.__custom_headers: dict[str, str] = get_custom_headers()
 
     def getBaseUrl(self) -> str: return _get_mandatory_option_value("baseurl")
 
@@ -234,7 +238,7 @@ class UpmpdcliSubsonicConfig(Configuration):
             user_agent_str = constants.ConfigParam.USER_AGENT.default_value
         return user_agent_str
 
-    def getCustomHeaders(self) -> dict[str, str | None] | None:
+    def getCustomHeaders(self) -> dict[str, str] | None:
         return self.__custom_headers
 
     def getApiVersion(self) -> str: return SubsonicConnectorConstants.API_VERSION.value

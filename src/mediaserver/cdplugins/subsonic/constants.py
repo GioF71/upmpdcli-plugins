@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 
 
 class PluginConstant(Enum):
-    PLUGIN_RELEASE = "0.10.0.rc3"
+    PLUGIN_RELEASE = "0.10.0.rc4"
     PLUGIN_NAME = "subsonic"
 
 
@@ -623,7 +623,7 @@ class ConfigParam(Enum):
 
     PRELOAD_YIELD_MILLISEC = _ConfigParamData(
         "preloadyieldmillisec",
-        default_value=5,
+        default_value=10,
         description=("How much to wait in order to allow the main thread "
                      "and avoid those 'locked database' errors"))
 

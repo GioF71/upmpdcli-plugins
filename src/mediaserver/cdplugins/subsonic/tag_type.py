@@ -170,10 +170,10 @@ class TagType(Enum):
         description_provider=lambda: "Browse your albums by narrowing the selection with various criteria")
     DUPLICATE_ALBUMS_BY_TITLE = _TagTypeData(
         tag_title="Duplicate by Title",
-        description_provider=lambda: "Find albums which the same title")
+        description_provider=lambda: "Find albums with the same title")
     DUPLICATE_ALBUMS_BY_TITLE_VERSION = _TagTypeData(
         tag_title="Duplicate by Title/Version",
-        description_provider=lambda: "Find albums which the same title and version")
+        description_provider=lambda: "Find albums with the same title and version")
 
     @property
     def tag_name(self) -> str:

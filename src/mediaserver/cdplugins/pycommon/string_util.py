@@ -14,6 +14,9 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import re
+from collections.abc import Iterable
+
+_DELIMITER_PATTERN: re.Pattern[str] = re.compile(r"[/|]+")
 
 
 def smart_title(text: str | None) -> str:
@@ -25,3 +28,15 @@ def smart_title(text: str | None) -> str:
         lambda m: m.group(0)[0].upper() + m.group(0)[1:].lower(),
         text,
     )
+
+
+def word_initials(
+    phrases: Iterable[str],
+    initial_length: int = 1,
+    uppercase: bool = True) -> set[str]:
+    if initial_length < 1:
+        raise ValueError("initial_length must be at least 1")
+    return {(word.upper() if uppercase else word)[:initial_length]
+            for phrase in phrases
+            for part in _DELIMITER_PATTERN.split(phrase)
+            for word in part.split()}

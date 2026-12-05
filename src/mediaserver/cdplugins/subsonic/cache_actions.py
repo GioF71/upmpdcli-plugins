@@ -221,7 +221,7 @@ def __on_album_song(
     if verbose:
         msgproc_log(f"[{album.getId()}] song [{song.getId()}] artists [{len(song_artist_list)}]")
     # contributors
-    song_contributor_list: list[SongContributor] = subsonic_util.get_song_contributors(song=song)
+    song_contributor_list: list[SongContributor] = subsonic_util.get_song_contributors(song=song, include_song_artist=False)
     # msgproc.log("__on_album_song save_song_contributor_list")
     persistence.save_song_contributor_list(
         song_id=song.getId(),

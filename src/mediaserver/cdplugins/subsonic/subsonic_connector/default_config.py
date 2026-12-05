@@ -14,11 +14,11 @@ class DefaultConfiguration(Configuration):
 
     def __init__(self):
         # custom headers?
-        self.__custom_headers: dict[str, str | None] = {}
+        self.__custom_headers: dict[str, str] = {}
         custom_headers_file_name: str | None = self.__getParameter("SUBSONIC_CUSTOM_HEADERS_FILE_NAME")
         if custom_headers_file_name:
             custom_headers: dict[str, str | None] = dotenv_values(custom_headers_file_name)
-            self.__custom_headers = custom_headers
+            self.__custom_headers = {k: v for k, v in custom_headers.items() if v is not None}
 
     def __getParameter(self, name: str, default: str | None = None) -> str | None:
         return os.getenv(name, default)
@@ -64,14 +64,14 @@ class DefaultConfiguration(Configuration):
     def getUserAgent(self) -> str | None:
         return self.__getParameter("SUBSONIC_USER_AGENT")
 
-    def getCustomHeaders(self) -> dict[str, str | None] | None:
+    def getCustomHeaders(self) -> dict[str, str] | None:
         # return self.__custom_headers
         custom_headers_file_name = self.__getParameter("SUBSONIC_CUSTOM_HEADERS_FILE_NAME")
         # print(f"custom_headers_file_name [{custom_headers_file_name}]")
         if custom_headers_file_name:
             custom_headers: dict[str, str | None] = dotenv_values(custom_headers_file_name)
             # print(f"custom_headers [{custom_headers}]")
-            return custom_headers
+            return {k: v for k, v in custom_headers.items() if v is not None}
         return {}
 
     def getApiVersion(self) -> str:

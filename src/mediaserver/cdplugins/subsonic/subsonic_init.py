@@ -371,7 +371,7 @@ def preload_songs(counter: int, preload_albums_result: PreloadAlbumsResult, prov
             persistence.save_song_contributor_list(
                 song_id=song.getId(),
                 album_id=song.getAlbumId(),
-                song_contributor_list=subsonic_util.get_song_contributors(song=song),
+                song_contributor_list=subsonic_util.get_song_contributors(song=song, include_song_artist=False),
                 connection=connection,
                 do_commit=False)
             loaded_list: list[Song] = get_loaded_song_list(loaded_by_album_id=loaded_by_album_id, album_id=song.getAlbumId())

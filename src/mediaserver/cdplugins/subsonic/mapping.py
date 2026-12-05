@@ -35,6 +35,39 @@ class MatchMode(Enum):
 
 _VALID_MATCH_MODES: set[str] = {mode.value for mode in MatchMode}
 
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """Returns value if it is a dict, otherwise an empty dict.
+
+    Mapping files are user-edited: a valid JSON document can still have the
+    wrong shape. These helpers let callers ignore malformed entries instead of
+    raising AttributeError/TypeError and breaking album browsing.
+    """
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    """Returns value if it is a list, otherwise an empty list."""
+    return value if isinstance(value, list) else []
+
+
+def _as_str_list(value: Any) -> list[str]:
+    """Returns a list of non-empty strings from a string, a list or anything else."""
+    if isinstance(value, str):
+        stripped: str = value.strip()
+        return [stripped] if len(stripped) > 0 else []
+    if isinstance(value, list):
+        res: list[str] = []
+        for item in value:
+            # allow str and int, ignore nested structures
+            if isinstance(item, (str, int)):
+                stripped = str(item).strip()
+                if len(stripped) > 0:
+                    res.append(stripped)
+        return res
+    return []
+
+
 @dataclass
 class Match:
     what: list[str]
@@ -81,7 +114,7 @@ def _matches_whole_phrase(target: str, search_term: str, case_sensitive: bool = 
 
 def to_match(mapping_dict: dict[str, Any]) -> Match | None:
     # return none if invalid
-    if not mapping_dict:
+    if not isinstance(mapping_dict, dict):
         return None
     what_raw: Any | None = mapping_dict.get("what", None)
     if what_raw is None:
@@ -93,18 +126,27 @@ def to_match(mapping_dict: dict[str, Any]) -> Match | None:
             what.append(what_raw)
     elif isinstance(what_raw, list):
         # it's a list, let's get those strings
-        w: str
+        w: Any
         for w in what_raw:
             if isinstance(w, str) and len(w) > 0:
                 what.append(w)
-    value: str | None = mapping_dict.get("value", "").strip()
-    if value is None or len(value) == 0:
+    if len(what) == 0:
         return None
-    match_mode_list: list[str] = mapping_dict.get("match_mode", [MatchMode.CONTAINS])
-    mm: str
-    for mm in match_mode_list:
-        if not mm or len(mm) == 0 or mm not in _VALID_MATCH_MODES:
+    value_raw: Any = mapping_dict.get("value", "")
+    if not isinstance(value_raw, str):
+        return None
+    value: str = value_raw.strip()
+    if len(value) == 0:
+        return None
+    match_mode_raw: Any = mapping_dict.get("match_mode", None)
+    if not isinstance(match_mode_raw, list) or len(match_mode_raw) == 0:
+        return None
+    match_mode_list: list[str] = []
+    mm: Any
+    for mm in match_mode_raw:
+        if not isinstance(mm, str) or len(mm) == 0 or mm not in _VALID_MATCH_MODES:
             return None
+        match_mode_list.append(mm)
     case_sensitive: bool = mapping_dict.get("case_sensitive", False)
     # good to go
     return Match(
@@ -133,15 +175,15 @@ class MappingManager:
 
     @property
     def groupings_mapping(self) -> dict[str, Any]:
-        return self._groupings_loader.get() if self._groupings_loader else {}
+        return _as_dict(self._groupings_loader.get()) if self._groupings_loader else {}
 
     @property
     def genres_mapping(self) -> dict[str, Any]:
-        return self._genres_loader.get() if self._genres_loader else {}
+        return _as_dict(self._genres_loader.get()) if self._genres_loader else {}
 
     @property
     def labels_mapping(self) -> dict[str, Any]:
-        return self._labels_loader.get() if self._labels_loader else {}
+        return _as_dict(self._labels_loader.get()) if self._labels_loader else {}
 
 
 # unique instance of MappingManager to be used throughout the application

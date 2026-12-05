@@ -252,7 +252,7 @@ def trackuri(a):
         result = cover_art_trackuri(cover_art_id)
     else:
         msgproc.log(f"Invalid path [{path}]")
-    custom_headers: dict[str, str | None] = config.get_custom_headers()
+    custom_headers: dict[str, str] = config.get_custom_headers()
     if verbose:
         msgproc.log(f"trackuri custom_headers [{len(custom_headers)}]")
     for k, v in custom_headers.items():
@@ -287,7 +287,7 @@ def song_trackuri(track_id: str):
     except Exception as ex:  # noqa: BLE001
         msgproc.log(f"Cannot get a song from id [{track_id}] [{type(ex)}] [{ex}]")
     if not song:
-        return {'media_url': ""}
+        return {"media_url": ""}
     song_suffix: str = song.getSuffix()
     # scrobble if allowed
     scrobble_msg: str = "no"
@@ -304,11 +304,13 @@ def song_trackuri(track_id: str):
         scrobble_msg = f"Success: ({'yes' if scrobble_success else 'no'}) Elapsed ({scrobble_time:.3f})]"
     tr_format: str | None = config.get_transcode_codec()
     tr_bitrate: int | None = config.get_transcode_max_bitrate()
+    msgproc.log(f"song_trackuri for track_id [{track_id}] using format [{tr_format}] and bitrate [{tr_bitrate}]")
     if tr_format and song.getSuffix() and tr_format.lower() == song.getSuffix().lower():
         # skip transcoding when not needed
         if verbose:
             msgproc.log(f"trackuri transcoding skipped because suffix is [{song.getSuffix()}] "
                         f"and transcoding format is [{tr_format}]")
+        msgproc.log(f"song_trackuri for track_id [{track_id}] setting tr_format and tr_bitrate to None")
         tr_format = None
         tr_bitrate = None
     media_url: str = connector_provider.get().buildSongUrlBySong(
@@ -1727,14 +1729,7 @@ def handler_album_browse_filter_value(objid, item_identifier: ItemIdentifier, en
             metadata_value=f"Add a filter for [{curr_key.display_value}], then select a value on next screen",
             target=entry)
         entry_album_metadata: AlbumMetadata | None = album_dict.get(occurrence.representative_album_id)
-        upnp_util.set_upmpd_meta(
-            metadata_name=upmpdmeta.UpMpdMeta.FEATURED_ALBUM,
-            metadata_value=entry_album_metadata.album_name if entry_album_metadata else None,
-            target=entry)
-        upnp_util.set_upmpd_meta(
-            metadata_name=upmpdmeta.UpMpdMeta.FEATURED_ARTIST,
-            metadata_value=entry_album_metadata.album_display_artist if entry_album_metadata else None,
-            target=entry)
+        subsonic_util.set_featured(obj=entry_album_metadata, target=entry)
         upnp_util.set_album_art_from_uri(
             album_art_uri=subsonic_util.build_cover_art_url(item_id=entry_album_metadata.album_cover_art if entry_album_metadata else None),
             target=entry)
@@ -2534,12 +2529,18 @@ def handler_tag_all_artists_unsorted(objid, item_identifier: ItemIdentifier, ent
 
 
 def handler_tag_artist_roles(objid, item_identifier: ItemIdentifier, entries: list) -> list:
+    def msgproc_log(msg: str):
+        msgproc.log(f"handler_tag_artist_roles {msg}")
     verbose: bool = config.get_verbose_logging()
     roles: list[persistence.ArtistRoleEntry] = persistence.get_artist_roles()
     role_entry: persistence.ArtistRoleEntry
+    random_artist_id_set: set[str] = set()
+    entries_by_random_artist_id: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for role_entry in roles if roles else []:
+        if role_entry.random_artist_id is not None:
+            random_artist_id_set.add(role_entry.random_artist_id)
         if verbose:
-            msgproc.log(f"handler_tag_artist_roles should add [{role_entry.artist_role}] "
+            msgproc_log(f"should add [{role_entry.artist_role}] "
                         f"artist [{role_entry.random_artist_id}] [{role_entry.random_artist_name}] "
                         f"cover_art [{role_entry.random_artist_cover_art}]")
         identifier: ItemIdentifier = ItemIdentifier(
@@ -2550,9 +2551,12 @@ def handler_tag_artist_roles(objid, item_identifier: ItemIdentifier, entries: li
             id=identifier_util.create_id_from_identifier(identifier))
         entry: dict[str, Any] = upmplgutils.direntry(id=id, pid=objid, title=get_artist_role_display_value(role_entry.artist_role))
         artist_cover_art: str | None = role_entry.random_artist_cover_art
-        if not artist_cover_art:
+        if role_entry.random_artist_id is not None:
+            # keep track of artist id for each entry
+            entries_by_random_artist_id[role_entry.random_artist_id].append(entry)
+        if artist_cover_art is None:
             if verbose:
-                msgproc.log(f"handler_tag_artist_roles querying db for a cover art "
+                msgproc_log(f"querying db for a cover art "
                             f"for role [{role_entry.artist_role}] using random "
                             f"artist [{role_entry.random_artist_id}] [{role_entry.random_artist_name}]")
             artist_cover_art = art_retriever.get_album_cover_art_by_artist_id(
@@ -2563,6 +2567,18 @@ def handler_tag_artist_roles(objid, item_identifier: ItemIdentifier, entries: li
                 album_art_uri=subsonic_util.build_cover_art_url(item_id=artist_cover_art),
                 target=entry)
         entries.append(entry)
+    # get all artist metadata by random_artist_id_set
+    if verbose:
+        msgproc_log(f"Loading artist metadata for artist_id_list [{random_artist_id_set}] ...")
+    artist_md_dict: dict[str, ArtistMetadata] = persistence.get_artist_metadata_dict(artist_id_list=list(random_artist_id_set))
+    if verbose:
+        msgproc_log(f"Loaded [{len(artist_md_dict)}] artist metadata for artist_id_list [{random_artist_id_set}].")
+    for k, entry_list in entries_by_random_artist_id.items():
+        if verbose:
+            msgproc_log(f"apply featured for artist_id [{k}] ([{len(entry_list)}] occurrences) ...")
+        for entry in entry_list:
+            artist_md: ArtistMetadata | None = artist_md_dict.get(k)
+            subsonic_util.set_featured(obj=artist_md, target=entry)
     return entries
 
 
@@ -3057,9 +3073,7 @@ def handler_element_artist(objid, item_identifier: ItemIdentifier, entries: list
     msgproc_log(f"Artist [{artist_id}] [{artist.getName()}] release types counters are: [{artist_release_types}]")
     one_release_type: bool = len(artist_release_types.keys()) == 1
     single_release_type: str | None = next(iter(artist_release_types)) if one_release_type else None
-    # if one_release_type:
-    #    msgproc_log(f"Artist [{artist_id}] [{artist.getName()}] one release type only: [{single_release_type}]")
-    if one_release_type:
+    if single_release_type is not None:
         msgproc_log(f"Artist [{artist_id}] [{artist.getName()}] has one release type only: [{single_release_type}] "
                     "so there is no need for by-releasetype album entries.")
     else:
@@ -3074,7 +3088,7 @@ def handler_element_artist(objid, item_identifier: ItemIdentifier, entries: list
         # choose randomly in all albums
         cover_art_album = secrets.choice(album_list) if album_list and len(album_list) > 0 else None
     msgproc_log(f"artist_release_types [{artist_release_types}] -> "
-                f"one_release_type [{one_release_type}] "
+                f"just one release type [{single_release_type is not None}] "
                 f"single_release_type [{single_release_type}]")
     albums_entry: dict[str, Any] = create_artist_albums_entry(
         objid=objid,
@@ -3085,7 +3099,7 @@ def handler_element_artist(objid, item_identifier: ItemIdentifier, entries: list
                             else f"All Releases [{len(album_list)}]"))
     msgproc_log(f"for [{artist_id}] [{artist.getName()}] -> "
                 f"selected album_id: {cover_art_album.getId() if cover_art_album else None}")
-    if not one_release_type:
+    if single_release_type is None:
         # add by release type.
         current_rt_str: str
         for current_rt_str in artist_release_types:
@@ -3119,7 +3133,11 @@ def handler_element_artist(objid, item_identifier: ItemIdentifier, entries: list
                 album_entry_name=f"Appearances [{len(albums_as_appears_on)}]",
                 cover_art_album=secrets.choice(albums_as_appears_on))
             entries.append(appearances_entry)
-        # add fallback albums entry, can be "all releases" or just one entry because there are no release types
+        # add albums entry for "all releases"
+        entries.append(albums_entry)
+    else:
+        # create the entry for that one release type
+        msgproc_log(f"create entry for single_release_type [{single_release_type}]")
         entries.append(albums_entry)
     # add albums by title
     __add_artist_albums_by_title(
@@ -3146,7 +3164,6 @@ def handler_element_artist(objid, item_identifier: ItemIdentifier, entries: list
         album_property_keys=[
             AlbumPropertyKey.ALBUM_ARTIST_ID,
             AlbumPropertyKey.ARTIST_ID,
-            AlbumPropertyKey.ARTIST_CONTRIBUTOR_ID,
             AlbumPropertyKey.CONTRIBUTOR_ID])
     artist_cover_art = subsonic_util.get_artist_cover_art(artist=artist)
     artist_cover_art_url: str | None = subsonic_util.build_cover_art_url(item_id=artist_cover_art) if artist_cover_art else None
@@ -3185,20 +3202,6 @@ def handler_element_artist(objid, item_identifier: ItemIdentifier, entries: list
                 album_id_list=by_artist,
                 album_metadata_dict=contributed_albums))
         entries.append(artist_entry)
-    by_artist_contributor: list[str] = [x.album_id for x in contributions if x.album_property_key == AlbumPropertyKey.ARTIST_CONTRIBUTOR_ID.property_key]
-    if len(by_artist_contributor) > 0:
-        artist_contributor_entry: dict[str, Any] = _create_browse_filter_value_entry(
-            objid=objid,
-            album_property_key=AlbumPropertyKey.ARTIST_CONTRIBUTOR_ID,
-            value=artist.getId(),
-            entry_title=f"Browse as Artist/Contributor [{len(by_artist_contributor)}]")
-        upnp_util.set_album_art_from_uri(
-            target=artist_contributor_entry,
-            album_art_uri=_pick_contributor_cover_art_url(
-                artist_cover_art_url=None,
-                album_id_list=by_artist_contributor,
-                album_metadata_dict=contributed_albums))
-        entries.append(artist_contributor_entry)
     by_contributor: list[str] = [x.album_id for x in contributions if x.album_property_key == AlbumPropertyKey.CONTRIBUTOR_ID.property_key]
     if len(by_contributor) > 0:
         contributor_entry: dict[str, Any] = _create_browse_filter_value_entry(
@@ -3240,14 +3243,11 @@ def __get_albums_by_title(album_list: list[Album]) -> dict[str, list[Album]]:
     return dict(by_title)
 
 
-def __get_albums_by_title_and_version(album_list: list[Album]) -> dict[tuple[str, str], list[Album]]:
+def _get_albums_by_title_and_version(album_list: list[Album]) -> dict[tuple[str, str], list[Album]]:
     # Initialize a dictionary that defaults to an empty list
     by_title: dict[tuple[str, str], list[Album]] = defaultdict(list)
     for album in album_list:
         version: str | None = subsonic_util.get_album_version(album)
-        msgproc.log(f"__get_albums_by_title_and_version version name [{album.getName()}] "
-                    f"[{version}] version is None: [{version is None}] "
-                    f"len(version) [{len(version) if version is not None else 0}]")
         if version is not None and len(version) > 0:
             key: tuple[str, str] = (subsonic_util.get_album_name(album), version)
             by_title[key].append(album)
@@ -3295,7 +3295,7 @@ def __add_artist_albums_by_title_version(
         entries: list[Any]) -> list[Any]:
     if not config.get_config_param_as_bool(constants.ConfigParam.ALLOW_ARTIST_DUPLICATE_ALBUM_TITLE_VERSION):
         return entries
-    by_title_and_version: dict[tuple[str, str], list[Album]] = __get_albums_by_title_and_version(album_list=album_list)
+    by_title_and_version: dict[tuple[str, str], list[Album]] = _get_albums_by_title_and_version(album_list=album_list)
     # any titles with more than one entry?
     titles_with_duplicates: list[tuple[str, str]] = [(key[0], key[1]) for key, albums in by_title_and_version.items() if len(albums) > 1]
     if titles_with_duplicates:
@@ -3371,7 +3371,7 @@ def handler_element_albums_with_duplicate_title_version(objid, item_identifier: 
         persistence.delete_artist_metadata(artist_id=artist_id)
         return entries
     album_list: list[Album] = artist.getAlbumList()
-    by_title_version: dict[tuple[str, str], list[Album]] = __get_albums_by_title_and_version(album_list=album_list)
+    by_title_version: dict[tuple[str, str], list[Album]] = _get_albums_by_title_and_version(album_list=album_list)
     # any title/version pair with more than one entry?
     titles_with_duplicates: list[tuple[str, str]] = [(key[0], key[1]) for key, albums in by_title_version.items() if len(albums) > 1]
     if not titles_with_duplicates:
@@ -4393,10 +4393,11 @@ def handler_tag_group_albums(objid, item_identifier: ItemIdentifier, entries: li
         current = curr_entry.tag_type
         if config.is_tag_supported(current):
             try:
-                entry: dict[str, Any] = tag_to_entry(
+                tag_to_entry_res: _TagToEntryResult = tag_to_entry(
                     objid=objid,
                     tag=current,
                     context=context)
+                entry: dict[str, Any] = tag_to_entry_res.entry
                 entries.append(entry)
                 tag_desc: str | None = curr_entry.tag_type.description
                 msgproc.log(f"Setting description for [{curr_entry.tag_type.tag_title}] to [{tag_desc}]")
@@ -4442,12 +4443,12 @@ def handler_tag_group_artists(objid, item_identifier: ItemIdentifier, entries: l
     # filter out songs without cover art
     album_list = list(filter(lambda x: x.getCoverArt() is not None, album_list))
     # unique cover arts
-    unique_cover_art_set: set[str] = set()
+    unique_cover_art_set: set[Album] = set()
     album: Album
     for album in album_list if album_list else []:
         album_cover_art: str | None = album.getCoverArt()
         if album_cover_art is not None and album_cover_art not in unique_cover_art_set:
-            unique_cover_art_set.add(album_cover_art)
+            unique_cover_art_set.add(album)
     current_tag: TagType
     for current_tag in tag_list:
         if isinstance(current_tag, TagType):
@@ -4455,11 +4456,15 @@ def handler_tag_group_artists(objid, item_identifier: ItemIdentifier, entries: l
             entry: dict[str, Any] = create_entry_for_tag(objid, current_tag)
             upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.DESCRIPTION, current_tag.description, entry)
             in_set: bool = len(unique_cover_art_set) > 0
-            select_cover_art: str | None = unique_cover_art_set.pop() if in_set else None
+            select_cover_art_album: Album | None = unique_cover_art_set.pop() if in_set else None
+            select_cover_art: str | None = select_cover_art_album.getCoverArt() if select_cover_art_album is not None else None
             if select_cover_art is None:
                 # use random album from album list
                 select_album: Album = secrets.choice(album_list)
                 select_cover_art = RetrievedArt(obj=select_album).obj_cover_art if select_album else None
+                subsonic_util.set_featured(obj=select_album, target=entry)
+            else:
+                subsonic_util.set_featured(obj=select_cover_art_album, target=entry)
             upnp_util.set_album_art_from_uri(
                 album_art_uri=subsonic_util.build_cover_art_url(item_id=select_cover_art),
                 target=entry)
@@ -4493,6 +4498,7 @@ def handler_tag_group_artists(objid, item_identifier: ItemIdentifier, entries: l
             upnp_util.set_album_art_from_uri(
                 album_art_uri=fav_art_uri,
                 target=fav_artist_entry)
+        subsonic_util.set_featured(obj=select_fav, target=fav_artist_entry)
         entries.append(fav_artist_entry)
     return entries
 
@@ -4606,10 +4612,12 @@ def tag_list_to_entries(
     entry_list: list[dict[str, Any]] = []
     tag: TagType
     for tag in tag_list:
-        entry: dict[str, Any] = tag_to_entry(
+        tag_to_entry_res: _TagToEntryResult = tag_to_entry(
             objid=objid,
             tag=tag,
             context=context)
+        entry: dict[str, Any] = tag_to_entry_res.entry
+
         entry_list.append(entry)
     return entry_list
 
@@ -4627,10 +4635,15 @@ def create_entry_for_tag(objid, tag: TagType) -> dict[str, Any]:
     return entry
 
 
+class _TagToEntryResult(NamedTuple):
+    entry: dict[str, Any]
+    retrieved_art: RetrievedArt | None = None
+
+
 def tag_to_entry(
         objid,
         tag: TagType,
-        context: TagToEntryContext | None = None) -> dict[str, Any]:
+        context: TagToEntryContext | None = None) -> _TagToEntryResult:
     entry: dict[str, Any] = create_entry_for_tag(objid, tag)
     retrieved_art: RetrievedArt | None = art_retriever.execute_art_retriever(
         tag=tag,
@@ -4638,7 +4651,10 @@ def tag_to_entry(
     upnp_util.set_album_art_from_uri(
         album_art_uri=retrieved_art.art_url if retrieved_art else None,
         target=entry)
-    return entry
+    subsonic_util.set_featured(
+        obj=retrieved_art.obj if retrieved_art is not None else None,
+        target=entry)
+    return _TagToEntryResult(entry=entry, retrieved_art=retrieved_art)
 
 
 def show_tag_entries(objid, entries: list) -> list:
@@ -4659,10 +4675,11 @@ def show_tag_entries(objid, entries: list) -> list:
                 if do_show:
                     if verbose:
                         msgproc.log(f"show_tag_entries actually showing tag [{tag}] ...")
-                    tag_entry: dict[str, Any] = tag_to_entry(
+                    tag_to_entry_res: _TagToEntryResult = tag_to_entry(
                         objid=objid,
                         tag=tag,
                         context=context)
+                    tag_entry: dict[str, Any] = tag_to_entry_res.entry
                     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.DESCRIPTION, tag.description, tag_entry)
                     entries.append(tag_entry)
                     if verbose:

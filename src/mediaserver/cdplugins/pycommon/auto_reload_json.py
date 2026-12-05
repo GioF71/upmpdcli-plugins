@@ -30,16 +30,21 @@ class ThrottledAutoReloadJson:
         self.load()
 
     def load(self) -> None:
-        """Loads the JSON file, or falls back to an empty dict if missing."""
+        """Loads the JSON file, or falls back to an empty dict if missing/invalid."""
         try:
             with open(self.file_path, "r", encoding="utf-8") as f:
-                self._cached_data = json.load(f)
+                data: Any = json.load(f)
             self._last_mtime = os.path.getmtime(self.file_path)
+            # The mappings are always objects at the top level. Ignore a file
+            # whose top level is, for example, a list or a string: keeping the
+            # previous data (or {}) prevents a bad file from breaking callers.
+            if isinstance(data, dict):
+                self._cached_data = data
         except (FileNotFoundError, OSError):
             self._cached_data = {}
             self._last_mtime = 0.0
-        except json.JSONDecodeError:
-            # Optional: keeps previous cached data or resets if the JSON is temporarily malformed
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            # Keep the previous cached data if the JSON is temporarily malformed
             pass
 
     def get(self) -> dict[str, Any]:

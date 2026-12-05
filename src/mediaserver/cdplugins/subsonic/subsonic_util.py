@@ -33,8 +33,8 @@ from typing import Any, NamedTuple
 
 import musicbrainzutils
 import requests
+import string_util
 import upmpdmeta
-from string_util import smart_title
 
 import album_util
 import audio_codec
@@ -50,6 +50,7 @@ import upnp_util
 from album_metadata import AlbumMetadata
 from album_property_key import AlbumPropertyKey
 from artist_from_album import ArtistFromAlbum
+from artist_metadata import ArtistMetadata
 from common_data_structures import ArtistIdNameCoverArt
 from disc_title import DiscTitle
 from element_type import ElementType
@@ -65,6 +66,7 @@ from subsonic_connector.artist import Artist
 from subsonic_connector.artist_list_item import ArtistListItem
 from subsonic_connector.connector import Connector
 from subsonic_connector.list_type import ListType
+from subsonic_connector.playlist import Playlist
 from subsonic_connector.playlist_entry import PlaylistEntry
 from subsonic_connector.response import Response
 from subsonic_connector.search_result import SearchResult
@@ -116,7 +118,7 @@ def build_album_properties(album: Album, album_metadata: AlbumMetadata | None = 
         album_metadata=album_metadata)))
     if year:
         res[AlbumPropertyKey.YEAR.property_key] = [str(year)]
-        res[AlbumPropertyKey.DECADE.property_key] = [__get_decade(year)]
+        res[AlbumPropertyKey.DECADE.property_key] = [_get_decade(year)]
     # label
     res[AlbumPropertyKey.LABEL.property_key] = get_album_record_label_names(album=album)
     # label (initial)
@@ -149,7 +151,7 @@ def build_album_properties(album: Album, album_metadata: AlbumMetadata | None = 
     # slightly different case in any of the words
     title: str = album.getName()
     # should title be empty, sm_title would be a string of zero length
-    sm_title: str = smart_title(title)
+    sm_title: str = string_util.smart_title(title)
     res[AlbumPropertyKey.ALBUM_TITLE.property_key] = [sm_title] if title else []
     # album title with duration
     album_duration: str = get_album_duration_display(album=album)
@@ -170,6 +172,8 @@ def build_album_properties(album: Album, album_metadata: AlbumMetadata | None = 
     res[AlbumPropertyKey.ALBUM_MB_ID.property_key] = [album_mb_id] if album_mb_id else []
     # at this point I can just extract the album artist list
     res[AlbumPropertyKey.ALBUM_ARTIST.property_key] = list(album_artist_set)
+    res[AlbumPropertyKey.ALBUM_ARTIST_WORD_INITIAL_F1.property_key] = list(string_util.word_initials(album_artist_set, initial_length=1))
+    res[AlbumPropertyKey.ALBUM_ARTIST_WORD_INITIAL_F2.property_key] = list(string_util.word_initials(album_artist_set, initial_length=2))
     res[AlbumPropertyKey.ALBUM_ARTIST_ID.property_key] = list(album_artist_id_set)
     # release types (don't complain about anomalies in release types again)
     release_types: list[str] = get_album_release_types(album=album, print_function=None).types
@@ -223,9 +227,10 @@ def build_album_properties_from_songs(
     for song_artist_list_by_type in ([
             get_song_artists_by_type(
                 song=s,
-                song_artist_type=SongArtistType.SONG_ALBUM_ARTIST) + get_song_artists_by_type(
-                    song=s,
-                    song_artist_type=SongArtistType.SONG_ARTIST)
+                song_artist_type=SongArtistType.SONG_ALBUM_ARTIST) +
+            get_song_artists_by_type(
+                song=s,
+                song_artist_type=SongArtistType.SONG_ARTIST)
             for s in song_list]):
         curr_song_artist: SongArtist
         for curr_song_artist in song_artist_list_by_type:
@@ -238,25 +243,20 @@ def build_album_properties_from_songs(
     contributor_name_set: set[str] = set()
     contributor_id_set: set[str] = set()
     song_contributor_list: list[SongContributor]
-    for song_contributor_list in ([get_song_contributors(song=s) for s in song_list]):
+    for song_contributor_list in ([get_song_contributors(song=s, include_song_artist=False) for s in song_list]):
         curr_song_contributor: SongContributor
         for curr_song_contributor in song_contributor_list:
             contributor_name_set.add(curr_song_contributor.artist_name)
             contributor_id_set.add(curr_song_contributor.artist_id)
     res[AlbumPropertyKey.CONTRIBUTOR.property_key] = list(contributor_name_set)
     res[AlbumPropertyKey.CONTRIBUTOR_ID.property_key] = list(contributor_id_set)
-    # all artists
-    all_song_artist_names: list[str] = list(contributor_name_set.union(song_artist_set))
-    all_song_artist_ids: list[str] = list(contributor_id_set.union(song_artist_id_set))
-    res[AlbumPropertyKey.ARTIST_CONTRIBUTOR.property_key] = all_song_artist_names
-    res[AlbumPropertyKey.ARTIST_CONTRIBUTOR_ID.property_key] = all_song_artist_ids
     # title, track structure hash
     # This hash takes the array of track durations into account
     track_durations: list[int] = [d for x in song_list if (d := x.getDuration()) is not None]
     data_bytes = json.dumps(track_durations).encode("utf-8")
     # Generate a consistent MD5 or SHA-256 hash string
     structure_hash: str = hashlib.md5(data_bytes).hexdigest()
-    title_track_structure_hash: str = (f"{smart_title(album.getName())} "
+    title_track_structure_hash: str = (f"{string_util.smart_title(album.getName())} "
                                        f"[{album.getSongCount()}] [{quality_badge}] [{structure_hash}]")
     res[AlbumPropertyKey.ALBUM_TITLE_TRACK_STRUCTURE_HASH.property_key] = [title_track_structure_hash]
     # grouping might need to be updated now that we have song list (album_metadata can be updated!)
@@ -266,7 +266,7 @@ def build_album_properties_from_songs(
     return res
 
 
-def __get_decade(year: int) -> str:
+def _get_decade(year: int) -> str:
     return f"{(year // 10) * 10}s"
 
 
@@ -277,7 +277,7 @@ def _is_multiple_of_2_8m(n: int) -> bool:
     return bool(n != 0 and n % target == 0)
 
 
-def calc_song_resolution(song: Song) -> audio_codec.ResolutionStatus:
+def _calc_song_resolution(song: Song) -> audio_codec.ResolutionStatus:
     # lossless?
     bit_depth: int | None = get_song_bit_depth(song=song)
     if bit_depth is None:
@@ -299,7 +299,7 @@ def calc_song_resolution(song: Song) -> audio_codec.ResolutionStatus:
             (bit_depth > 16 and sample_rate >= 44100)):
         return audio_codec.ResolutionStatus.HIRES
     # fallback to low
-    msgproc.log(f"calc_song_resolution [{song.getId()}] "
+    msgproc.log(f"_calc_song_resolution [{song.getId()}] "
                 f"lossy [{lossy}] "
                 f"bit_depth [{bit_depth}] "
                 f"sample_rate [{sample_rate}] "
@@ -310,7 +310,7 @@ def calc_song_resolution(song: Song) -> audio_codec.ResolutionStatus:
 def calc_song_list_resolution(song_list: list[Song] | None) -> list[audio_codec.ResolutionStatus]:
     if song_list is None or len(song_list) == 0:
         return []
-    return list({calc_song_resolution(x) for x in song_list})
+    return list({_calc_song_resolution(x) for x in song_list})
 
 
 def calc_song_list_quality_badge(
@@ -1120,9 +1120,9 @@ def release_type_to_album_list_label(
         release_type: str,
         album_count: int | None = None) -> str:
     if album_count is not None:
-        return f"Release Type: {smart_title(release_type)} [{album_count}]"
+        return f"Release Type: {string_util.smart_title(release_type)} [{album_count}]"
     else:
-        return f"Release Type: {smart_title(release_type)}"
+        return f"Release Type: {string_util.smart_title(release_type)}"
 
 
 def get_artists_by_same_name(artist: Artist) -> list[Artist]:
@@ -1544,19 +1544,20 @@ def get_album_genres(album: Album, album_metadata: AlbumMetadata | None = None) 
     def msgproc_log(msg: str):
         msgproc.log(f"get_album_genres {msg}")
     res: list[str] = album.getGenres() if album else []
-    single: str | None = album.getGenre()
+    single: str | None = album.getGenre() if album else None
     if single and not single in res:
         res.append(single)
     mapping_dict: dict[str, Any] = mapping.mapping_manager.genres_mapping
     # process by album artist
-    album_artist: str | None = album.getArtist()
+    album_artist: str | None = album.getArtist() if album else None
     album_mb_id: str | None = get_album_musicbrainz_id(album=album)
     artist_mb_id: str | None = album_metadata.album_artist_musicbrainz_id if album_metadata else None
     if album_artist:
         # see if we have a mapping for this artist
-        by_album_artist: dict[str, Any] = mapping_dict.get("by_album_artist", {}).get(album_artist, {})
-        set_genres: list[str] = by_album_artist.get(mapping.Verb.SET.value, [])
-        unset_genres: list[str] = by_album_artist.get(mapping.Verb.UNSET.value, [])
+        by_album_artist: dict[str, Any] = mapping._as_dict(mapping_dict.get("by_album_artist", {}))
+        artist_mapping: dict[str, Any] = mapping._as_dict(by_album_artist.get(album_artist, {}))
+        set_genres: list[str] = mapping._as_str_list(artist_mapping.get(mapping.Verb.SET.value, []))
+        unset_genres: list[str] = mapping._as_str_list(artist_mapping.get(mapping.Verb.UNSET.value, []))
         res = _apply_set_unset_lists(
             album=album,
             curr_res=res,
@@ -1595,13 +1596,15 @@ def _apply_mapping_by_id_in_section(
     res: list[str] = list(curr_res) if curr_res else []
     if not value:
         return res
-    v: dict[str, Any]
-    for v in mapping_dict.get(section_key, {}).values():
-        curr_id: str | None = v.get(id_key, None)
+    section: dict[str, Any] = mapping._as_dict(mapping_dict.get(section_key, {}))
+    v: Any
+    for v in section.values():
+        entry: dict[str, Any] = mapping._as_dict(v)
+        curr_id: str | None = entry.get(id_key, None)
         if not curr_id or value != curr_id:
             continue
-        to_set: list[str] = v.get(mapping.Verb.SET.value, [])
-        to_unset: list[str] = v.get(mapping.Verb.UNSET.value, [])
+        to_set: list[str] = mapping._as_str_list(entry.get(mapping.Verb.SET.value, []))
+        to_unset: list[str] = mapping._as_str_list(entry.get(mapping.Verb.UNSET.value, []))
         res = _apply_set_unset_lists(
             album=album,
             curr_res=res,
@@ -1619,25 +1622,34 @@ def _apply_set_unset_lists(
         descriptive_value_type: str,
         descriptive_id_key: str,
         value: str,
-        to_set: list[str],
-        to_unset: list[str]) -> list[str]:
+        to_set: Any,
+        to_unset: Any) -> list[str]:
     def msgproc_log(msg: str):
         msgproc.log(f"_apply_set_unset_lists {msg}")
     verbose: bool = config.get_verbose_logging()
     res: list[str] = list(curr_res)
-    for g in to_set:
+    for g in mapping._as_str_list(to_set):
         if g not in res:
             if verbose:
                 msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
                             f"we add {descriptive_value_type} [{g}] by {descriptive_id_key} [{value}]")
             res.append(g)
-    for g in to_unset:
+    for g in mapping._as_str_list(to_unset):
         if g in res:
             if verbose:
                 msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
                             f"we remove {descriptive_value_type} [{g}] by {descriptive_id_key} [{value}]")
             res.remove(g)
     return res
+
+
+def _get_value_list(from_dict: Any, dict_key: str = "value", default_single_value: str | None = None) -> list[str]:
+    entry: dict[str, Any] = mapping._as_dict(from_dict)
+    if dict_key not in entry:
+        if default_single_value is None or len(default_single_value) == 0:
+            return []
+        return [default_single_value]
+    return mapping._as_str_list(entry.get(dict_key, None))
 
 
 def get_album_groupings(album: Album, album_metadata: AlbumMetadata | None = None) -> list[str]:
@@ -1648,50 +1660,59 @@ def get_album_groupings(album: Album, album_metadata: AlbumMetadata | None = Non
     mapping_dict: dict[str, Any] = mapping.mapping_manager.groupings_mapping
     # by album musicbrainz id
     album_mb_id: str | None = get_album_musicbrainz_id(album=album)
-    k: str
-    for k in mapping_dict:
-        curr_dict: dict[str, Any] = mapping_dict.get(k, {})
-        key_value: str = curr_dict.get("value", k)
+    for k, raw_curr_dict in mapping_dict.items():
+        curr_dict: dict[str, Any] = mapping._as_dict(raw_curr_dict)
+        key_values: list[str] = _get_value_list(from_dict=curr_dict, dict_key="value", default_single_value=k)
+        set_section: dict[str, Any] = mapping._as_dict(curr_dict.get(mapping.Verb.SET.value, {}))
+        unset_section: dict[str, Any] = mapping._as_dict(curr_dict.get(mapping.Verb.UNSET.value, {}))
         # remove unconditionally, no matter the album musicbrainz id
-        remove_unconditionally: bool = curr_dict.get(mapping.Verb.UNSET.value, {}).get("unconditionally", False)
-        if remove_unconditionally and key_value in res:
-            if verbose:
-                msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
-                            f"we remove [{key_value}] unconditionally")
-            res.remove(key_value)
+        remove_unconditionally: bool = bool(unset_section.get("unconditionally", False))
+        if remove_unconditionally:
+            for key_value in key_values:
+                if key_value in res:
+                    if verbose:
+                        msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
+                                    f"we remove [{key_value}] unconditionally")
+                    res.remove(key_value)
         if album_mb_id:
             # apply mapping if any is relevant
-            if not key_value in res and album_mb_id in [v for v in (curr_dict.get(mapping.Verb.SET.value, {}).get("album_by_mbid", {})).values()]:
-                if verbose:
-                    msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
-                                f"we add [{key_value}]")
-                res.append(key_value)
-            if key_value in res and album_mb_id in [v for v in (curr_dict.get(mapping.Verb.UNSET.value, {}).get("album_by_mbid", {})).values()]:
-                if verbose:
-                    msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
-                                f"we remove [{key_value}]")
-                res.remove(key_value)
-    # by title, version ...
-    for k in mapping_dict:
-        tv_curr_dict: dict[str, Any] = mapping_dict.get(k, {})
-        tv_key_value: str = tv_curr_dict.get("value", k)
+            if album_mb_id in mapping._as_dict(set_section.get("album_by_mbid", {})).values():
+                for key_value in key_values:
+                    if not key_value in res:
+                        if verbose:
+                            msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
+                                        f"we add [{key_value}]")
+                        res.append(key_value)
+            if album_mb_id in mapping._as_dict(unset_section.get("album_by_mbid", {})).values():
+                for key_value in key_values:
+                    if key_value in res:
+                        if verbose:
+                            msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
+                                        f"we remove [{key_value}]")
+                        res.remove(key_value)
+    # a new cycle by title, version ...
+    for k, raw_tv_curr_dict in mapping_dict.items():
+        tv_curr_dict: dict[str, Any] = mapping._as_dict(raw_tv_curr_dict)
+        tv_key_values: list[str] = _get_value_list(from_dict=tv_curr_dict, dict_key="value", default_single_value=k)
+        tv_set_section: dict[str, Any] = mapping._as_dict(tv_curr_dict.get(mapping.Verb.SET.value, {}))
+        tv_unset_section: dict[str, Any] = mapping._as_dict(tv_curr_dict.get(mapping.Verb.UNSET.value, {}))
         # positive matches?
-        match_list: list[dict[str, Any]] = tv_curr_dict.get(mapping.Verb.SET.value, {}).get("match", [])
-        match: dict[str, Any]
+        match_list: list[Any] = mapping._as_list(tv_set_section.get("match", []))
+        match: Any
         for match in match_list:
             _apply_match(
-                k=tv_key_value,
-                lst=res,
+                to_apply=tv_key_values,
+                current_values=res,
                 album=album,
                 mapping_verb=mapping.Verb.SET,
                 match_dict=match,
                 album_metadata=album_metadata)
         # negative matches?
-        neg_match_list: list[dict[str, Any]] = tv_curr_dict.get(mapping.Verb.UNSET.value, {}).get("match", [])
+        neg_match_list: list[Any] = mapping._as_list(tv_unset_section.get("match", []))
         for match in neg_match_list:
             _apply_match(
-                k=tv_key_value,
-                lst=res,
+                to_apply=tv_key_values,
+                current_values=res,
                 album=album,
                 mapping_verb=mapping.Verb.UNSET,
                 match_dict=match,
@@ -1700,11 +1721,11 @@ def get_album_groupings(album: Album, album_metadata: AlbumMetadata | None = Non
 
 
 def _apply_match(
-        k: str,
-        lst: list[str],
+        to_apply: list[str],
+        current_values: list[str],
         album: Album,
         mapping_verb: mapping.Verb,
-        match_dict: dict[str, Any],
+        match_dict: Any,
         album_metadata: AlbumMetadata | None = None):
     match_obj: mapping.Match | None = mapping.to_match(mapping_dict=match_dict)
     # if match_obj is None, we just skip it
@@ -1712,6 +1733,7 @@ def _apply_match(
         msgproc.log(f"_apply_match cannot convert [{match_dict}]")
         # nothing to do
         return
+    to_apply_list: list[str] = mapping._as_str_list(to_apply)
     what_list: list[str] = match_obj.what
     what: str
     for what in what_list:
@@ -1731,14 +1753,17 @@ def _apply_match(
             comment: str | None = album_metadata.album_comment
             if comment is not None and len(comment) > 0:
                 against.append(comment)
-        curr: str
         for curr in against:
             if match_obj.evaluate(against=curr):
                 # execute action according to verb
                 if mapping.Verb.SET == mapping_verb:
-                    lst.append(k)
-                elif mapping.Verb.UNSET == mapping_verb and k in lst:
-                    lst.remove(k)
+                    for curr_k in to_apply_list:
+                        if not curr_k in current_values:
+                            current_values.append(curr_k)
+                elif mapping.Verb.UNSET == mapping_verb:
+                    for curr_k in to_apply_list:
+                        if curr_k in current_values:
+                            current_values.remove(curr_k)
 
 
 def _split_album_version(version: str) -> list[str]:
@@ -1859,27 +1884,28 @@ def get_album_record_label_names(album: Album, skip_mapping: bool = False) -> li
         if constants.DictKey.NAME.value in current:
             res.append(current[constants.DictKey.NAME.value])
     # mapping
-    mapping_dict: dict[str, dict[str, Any]] = mapping.mapping_manager.labels_mapping if not skip_mapping else {}
+    mapping_dict: dict[str, Any] = mapping.mapping_manager.labels_mapping if (not skip_mapping and album) else {}
     curr_dict: dict[str, Any]
-    for curr_dict in mapping_dict.values():
-        label_value: str | None = curr_dict.get("value", None)
-        if not label_value:
-            continue
+    for raw_curr_dict in mapping_dict.values():
+        curr_dict = mapping._as_dict(raw_curr_dict)
+        key_values: list[str] = _get_value_list(from_dict=curr_dict, dict_key="value")
+        set_section: dict[str, Any] = mapping._as_dict(curr_dict.get(mapping.Verb.SET.value, {}))
+        unset_section: dict[str, Any] = mapping._as_dict(curr_dict.get(mapping.Verb.UNSET.value, {}))
         # positive matches?
-        match_list: list[dict[str, Any]] = curr_dict.get(mapping.Verb.SET.value, {}).get("match", [])
+        match_list: list[Any] = mapping._as_list(set_section.get("match", []))
         for match in match_list:
             _apply_match(
-                k=label_value,
-                lst=res,
+                to_apply=key_values,
+                current_values=res,
                 album=album,
                 mapping_verb=mapping.Verb.SET,
                 match_dict=match)
         # negative matches?
-        neg_match_list: list[dict[str, Any]] = curr_dict.get(mapping.Verb.UNSET.value, {}).get("match", [])
+        neg_match_list: list[Any] = mapping._as_list(unset_section.get("match", []))
         for match in neg_match_list:
             _apply_match(
-                k=label_value,
-                lst=res,
+                to_apply=key_values,
+                current_values=res,
                 album=album,
                 mapping_verb=mapping.Verb.UNSET,
                 match_dict=match)
@@ -2206,19 +2232,20 @@ def get_song_artists_by_type(
     return res
 
 
-def get_song_contributors(song: Song) -> list[SongContributor]:
+def get_song_contributors(song: Song, include_song_artist: bool = False) -> list[SongContributor]:
     res: list[SongContributor] = []
-    # add artist ifself as a contributor
-    song_artist_id: str | None = song.getArtistId()
-    song_artist_name: str | None = song.getArtist()
-    if song_artist_id and song_artist_name:
-        # add as contributor with role "artist", no sub role
-        res.append(SongContributor(
-            song_id=song.getId(),
-            role="artist",
-            sub_role=None,
-            artist_id=song_artist_id,
-            artist_name=song_artist_name))
+    if include_song_artist:
+        # add artist ifself as a contributor
+        song_artist_id: str | None = song.getArtistId()
+        song_artist_name: str | None = song.getArtist()
+        if song_artist_id and song_artist_name:
+            # add as contributor with role "artist", no sub role
+            res.append(SongContributor(
+                song_id=song.getId(),
+                role="artist",
+                sub_role=None,
+                artist_id=song_artist_id,
+                artist_name=song_artist_name))
     lst: list[dict[str, str]] | None = song.getItem().getListByName(constants.ItemKey.CONTRIBUTORS.value, []) if song else None
     current: dict[str, Any]
     for current in lst if lst else []:
@@ -2328,6 +2355,38 @@ def join_with_comma(str_list: list[str]) -> str:
     return ", ".join(str_list if str_list else [])
 
 
+def set_featured(obj: Any | None, target: dict[str, Any]):
+    if obj is None:
+        return
+    if isinstance(obj, Album):
+        album: Album = obj
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.FEATURED_ALBUM, album.getName(), target)
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.FEATURED_ARTIST, get_album_display_artist(album=album), target)
+    elif isinstance(obj, Artist):
+        artist: Artist = obj
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.FEATURED_ARTIST, artist.getName(), target)
+    elif isinstance(obj, Playlist):
+        playlist: Playlist = obj
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.FEATURED_PLAYLIST, playlist.getName(), target)
+    elif isinstance(obj, AlbumMetadata):
+        album_metadata: AlbumMetadata = obj
+        upnp_util.set_upmpd_meta(
+            metadata_name=upmpdmeta.UpMpdMeta.FEATURED_ALBUM,
+            metadata_value=album_metadata.album_name,
+            target=target)
+        upnp_util.set_upmpd_meta(
+            metadata_name=upmpdmeta.UpMpdMeta.FEATURED_ARTIST,
+            metadata_value=album_metadata.album_display_artist,
+            target=target)
+    elif isinstance(obj, ArtistMetadata):
+        artist_metadata: ArtistMetadata = obj
+        upnp_util.set_upmpd_meta(
+            metadata_name=upmpdmeta.UpMpdMeta.FEATURED_ARTIST,
+            metadata_value=artist_metadata.artist_name,
+            target=target)
+        
+
+
 def set_song_metadata(
         song: Song,
         target: dict,
@@ -2342,7 +2401,11 @@ def set_song_metadata(
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_DURATION, get_song_duration_display(song), target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.DISC_NUMBER, song.getDiscNumber(), target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_NUMBER, song.getTrack(), target)
-    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_LAST_PLAYED, get_song_played(song), target)
+    # year
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_YEAR, song.getYear(), target)
+    # last played
+    last_played: str | None = get_song_played(song)
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_LAST_PLAYED, last_played if last_played else "Never", target)
     # album quality if available
     album_id: str = song.getAlbumId()
     album_metadata = (persistence.get_album_metadata(album_id=album_id)
@@ -2510,7 +2573,7 @@ def set_album_metadata(
 def calc_album_comment(song_list: list[Song] | None) -> str | None:
     if song_list is None or len(song_list) == 0:
         return None
-    track_comment_set: set[str] = {comment 
+    track_comment_set: set[str] = {comment
         for x in song_list
         if (comment := get_song_comment(song=x)) is not None and comment != ""}
     return next(iter(track_comment_set)) if len(track_comment_set) == 1 else None
