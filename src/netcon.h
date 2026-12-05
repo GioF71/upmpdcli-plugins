@@ -1,6 +1,6 @@
 #ifndef _NETCON_H_
 #define _NETCON_H_
-/* Copyright (C) 2002 Jean-Francois Dockes
+/* Copyright (C) 2002-2026 Jean-Francois Dockes
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU Lesser General Public License as published by
  *   the Free Software Foundation; either version 2.1 of the License, or
@@ -45,48 +45,56 @@ class Netcon;
 typedef std::shared_ptr<Netcon> NetconP;
 class SelectLoop;
 
+/// Base class for both the client and listening Netcon classes.
 class Netcon {
 public:
     enum Event {NETCONPOLL_READ = 0x1, NETCONPOLL_WRITE = 0x2};
-    Netcon()
-        : m_peer(nullptr), m_fd(-1), m_ownfd(true), m_didtimo(0), m_wantedEvents(0),
-          m_loop(nullptr) {
-    }
+    Netcon() {}
     virtual ~Netcon();
     Netcon(const Netcon&) = delete;
     Netcon& operator=(const Netcon&) = delete;
+
     /// Remember whom we're talking to. We let external code do this because
     /// the application may have a non-dns method to find the peer name.
-    virtual void setpeer(const char *hostname);
+    virtual void setpeer(const char *hostname) {
+        m_peer = hostname;
+    }
+
     /// Retrieve the peer's hostname. Only works if it was set before !
     virtual const char *getpeer() {
-        return m_peer ? (const char *)m_peer : "none";
+        return m_peer.empty() ? "none" : m_peer.c_str();
     }
+
     /// Set or reset the TCP_NODELAY option.
     virtual int settcpnodelay(int on = 1);
+
     /// Did the last receive() call time out ? Resets the flag.
     virtual int timedout() {
         int s = m_didtimo;
         m_didtimo = 0;
         return s;
     }
+
     /// Return string version of last syscall error
     virtual char *sterror();
+
     /// Return the socket descriptor
     virtual int getfd() {
         return m_fd;
     }
+
     /// Close the current connection if it is open
     virtual void closeconn();
-    /// Set/reset the non-blocking flag on the underlying fd. Returns
-    /// prev state The default is that sockets are blocking except
-    /// when added to the selectloop, or, transparently, to handle
+
+    /// Set/reset the non-blocking flag on the underlying fd. Returns prev state The default is that
+    /// sockets are blocking except when added to the selectloop, or, transparently, to handle
     /// connection timeout issues.
     virtual int set_nonblock(int onoff);
 
     /// Decide what events the connection will be looking for
     /// (NETCONPOLL_READ, NETCONPOLL_WRITE)
     int setselevents(int evs);
+
     /// Retrieve the connection's currently monitored set of events
     int getselevents() {
         return m_wantedEvents;
@@ -99,16 +107,18 @@ public:
 
     /// Utility function for a simplified select() interface: check one fd
     /// for reading or writing, for a specified maximum number of seconds.
+    /// @return 1 if ready, 0 for timeout, -1 for error
     static int select1(int fd, int secs, int writing = 0);
 
 protected:
-    char *m_peer;   // Name of the connected host
-    int   m_fd;
-    bool  m_ownfd;
-    int   m_didtimo;
+    std::string m_peer;   // Name of the connected host
+    int   m_fd{-1};
+    bool  m_ownfd{true};
+    int   m_didtimo{0};
     // Used when part of the selectloop.
-    short m_wantedEvents;
-    SelectLoop *m_loop;
+    short m_wantedEvents{0};
+    SelectLoop *m_loop{nullptr};
+
     // Method called by the selectloop when something can be done with a netcon
     virtual int cando(Netcon::Event reason) = 0;
     // Called when added to loop
@@ -119,11 +129,9 @@ protected:
 
 
 /// The selectloop interface is used to implement parallel servers.
-// The select loop mechanism allows several netcons to be used for io
-// in a program without blocking as long as there is data to be read
-// or written. In a multithread program, if each thread needs
-// non-blocking IO it may make sense to have one SelectLoop active per
-// thread.
+// The select loop mechanism allows several netcons to be used for I/O in a program without blocking
+// as long as there is data to be read or written. In a multithread program, if each thread needs
+// non-blocking IO it may make sense to have one SelectLoop active per thread.
 class SelectLoop {
 public:
     SelectLoop();
@@ -141,13 +149,13 @@ public:
 
     /// Set a function to be called periodically, or a time before return.
     /// @param handler the function to be called.
-    ///  - if it is 0, doLoop() will return after ms mS (and can be called
-    ///    again)
-    ///  - if it is not 0, it will be called at ms mS intervals. If its return
+    ///  - if handler is nullptr, doLoop() will return after ms milliseconds (and can be
+    ///    called again) 
+    ///  - if handler is set, it will be called at ms millisecond intervals. If its return
     ///    value is <= 0, selectloop will return.
-    /// @param clp client data to be passed to handler at every call.
-    /// @param ms milliseconds interval between handler calls or
-    ///   before return. Set to 0 for no periodic handler.
+    /// @param clp client data to be passed to @param handler at every call.
+    /// @param ms milliseconds interval between handler calls or before return.
+    ///   Set to 0 for no periodic processing.
     void setperiodichandler(int (*handler)(void *), void *clp, int ms);
 
     /// Loop waiting for events on the connections and call the
@@ -170,17 +178,14 @@ private:
 ///////////////////////
 class NetconData;
 
-/// Class for the application callback routine (when in selectloop).
+/// Base class for the application callback from a NetconData in selectloop.
 ///
-/// This is set by the app on the NetconData by calling
-/// setcallback(). It is then called from the NetconData's cando()
-/// routine, itself called by selectloop.
+/// This is set by the app on the NetconData by calling setcallback(). It is then called from the
+/// NetconData's cando() routine, itself called by selectloop.
 ///
-/// It would be nicer to override cando() in a subclass instead of
-/// setting a callback, but this can't be done conveniently because
-/// accept() always creates a base NetconData (another approach would
-/// be to pass a factory function to the listener, to create
-/// NetconData derived classes).
+/// It would be nicer to override cando() in a subclass instead of setting a callback, but this
+/// can't be done conveniently because accept() always creates a base NetconData (another approach
+/// would be to pass a factory function to the listener, to create NetconData derived classes).
 class NetconWorker {
 public:
     NetconWorker() {}
@@ -191,7 +196,7 @@ public:
     virtual int data(NetconData *con, Netcon::Event reason) = 0;
 };
 
-/// Base class for connections that actually transfer data. T
+/// Base class for connections that actually transfer data. 
 class NetconData : public Netcon {
 public:
     NetconData(bool cancellable = false);
@@ -203,20 +208,20 @@ public:
     /// @param buf the data buffer
     /// @param cnt the number of bytes we should try to send
     /// @param expedited send data in as 'expedited' data.
-    /// @return the count of bytes actually transferred, -1 if an
-    ///  error occurred.
+    /// @return the count of bytes actually transferred, -1 if an error occurred.
     virtual int send(const char *buf, int cnt, int expedited = 0);
 
     /// Read from the connection
     /// @param buf the data buffer
-    /// @param cnt the number of bytes we should try to read (but we return
-    ///   as soon as we get data)
+    /// @param cnt the number of bytes we should try to read (but we return as soon as we get data)
     /// @param timeo maximum number of seconds we should be waiting for data.
     /// @return the count of bytes actually read (0 for EOF), or
-    ///    TimeoutOrError (-1) for timeout or error (call timedout() to
-    ///    discriminate and reset), Cancelled (-2) if cancelled.
+    ///    TimeoutOrError (-1) for timeout or error (then call timedout() to discriminate
+    ///    and reset), Cancelled (-2) if cancelled.
     enum RcvReason {Eof = 0, TimeoutOrError = -1, Cancelled = -2};
     virtual int receive(char *buf, int cnt, int timeo = -1);
+
+    /// Cancel the current wait.
     virtual void cancelReceive();
 
     /// Loop on receive until cnt bytes are actually read or a timeout occurs
@@ -226,22 +231,19 @@ public:
     /// including final 0. \n is kept
     virtual int getline(char *buf, int cnt, int timeo = -1);
 
-    /// Set handler to be called when the connection is placed in the
-    /// selectloop and an event occurs.
+    /// Set handler to be called when the connection is placed in the selectloop and an event occurs.
     virtual void setcallback(std::shared_ptr<NetconWorker> user) {
         m_user = user;
     }
 
 private:
-
-    char *m_buf;    // Buffer. Only used when doing getline()s
-    char *m_bufbase;    // Pointer to current 1st byte of useful data
-    int m_bufbytes; // Bytes of data.
-    int m_bufsize;  // Total buffer size
-
-    int m_wkfds[2];
-    
+    char *m_buf{nullptr};    // Buffer. Only used when doing getline()s
+    char *m_bufbase{nullptr}; // Pointer to current 1st byte of useful data
+    int m_bufbytes{0}; // Bytes of data.
+    int m_bufsize{0};  // Total buffer size
+    int m_wkfds[2]{-1,-1};
     std::shared_ptr<NetconWorker> m_user;
+
     virtual int cando(Netcon::Event reason); // Selectloop slot
 };
 
@@ -249,23 +251,19 @@ private:
 class NetconCli : public NetconData {
 public:
     NetconCli(bool cancellable = false)
-        : NetconData(cancellable), m_silentconnectfailure(false) {
-    }
+        : NetconData(cancellable) {}
 
-    /// Open connection to specified host and named service. Set host
-    /// to an absolute path name for an AF_UNIX service. serv is
-    /// ignored in this case.
+    /// Open connection to specified host and named service. Set host to an absolute path name for
+    /// an AF_UNIX service. serv is ignored in this case.
     int openconn(const char *host, const char *serv, int timeo = -1);
 
-    /// Open connection to specified host and numeric port. port is in
-    /// HOST byte order. Set host to an absolute path name for an
-    /// AF_UNIX service. serv is ignored in this case.
+    /// Open connection to specified host and numeric port. port is in HOST byte order. Set host to
+    /// an absolute path name for an AF_UNIX service. serv is ignored in this case.
     int openconn(const char *host, unsigned int port, int timeo = -1);
 
-    /// Reuse existing fd.
-    /// We DONT take ownership of the fd, and do no closin' EVEN on an
-    /// explicit closeconn() or setconn() (use getfd(), close,
-    /// setconn(-1) if you need to really close the fd and have no
+    /// Use existing fd instead of opening a socket.
+    /// We DON'T take ownership of the fd, and do no closing EVEN on an explicit closeconn() or
+    /// setconn() (use getfd(), close, setconn(-1) if you need to really close the fd and have no
     /// other copy).
     int setconn(int fd);
 
@@ -275,7 +273,7 @@ public:
     }
 
 private:
-    bool m_silentconnectfailure; // No logging of connection failures if set
+    bool m_silentconnectfailure{false}; // No logging of connection failures if set
 };
 
 class NetconServCon;
@@ -288,16 +286,13 @@ struct intarrayparam {
 
 /// Server listening end point.
 ///
-/// if NETCON_ACCESSCONTROL is defined during compilation,
-/// NetconServLis has primitive access control features: okaddrs holds
-/// the host addresses for the hosts which we allow to connect to
-/// us. okmasks holds the masks to be used for comparison.  okmasks
-/// can be shorter than okaddrs, in which case we use the last entry
-/// for all addrs beyond the masks array length. Both arrays are
-/// retrieved from the configuration file when we create the endpoint
-/// the key is either based on the service name (ex: cdpathdb_okaddrs,
-/// cdpathdb_okmasks), or "default" if the service name is not found
-/// (ex: default_okaddrs, default_okmasks)
+/// if NETCON_ACCESSCONTROL is defined during compilation, NetconServLis has primitive access
+/// control features: okaddrs holds the host addresses for the hosts which we allow to connect to
+/// us. okmasks holds the masks to be used for comparison.  okmasks can be shorter than okaddrs, in
+/// which case we use the last entry for all addrs beyond the masks array length. Both arrays are
+/// retrieved from the configuration file when we create the endpoint the key is either based on the
+/// service name (ex: cdpathdb_okaddrs, cdpathdb_okmasks), or "default" if the service name is not
+/// found (ex: default_okaddrs, default_okmasks)
 class NetconServLis : public Netcon {
 public:
     NetconServLis() {
@@ -338,9 +333,9 @@ private:
 #endif /* NETCON_ACCESSCONTROL */
 };
 
-/// Server-side accepted client connection. The only specific code
-/// allows closing the listening endpoint in the child process (in the
-/// case of a forking server)
+/// Server-side accepted client connection.
+/// The only specific code allows closing the listening endpoint in the child process (in the case
+/// of a forking server).
 class NetconServCon : public NetconData {
 public:
     NetconServCon(int newfd, Netcon* lis = nullptr) {

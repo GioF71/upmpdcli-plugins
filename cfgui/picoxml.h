@@ -29,8 +29,8 @@
  * POSSIBILITY OF SUCH DAMAGE.  
  **********************************************************/
 
-#ifndef _PICOXML_H_INCLUDED_
-#define _PICOXML_H_INCLUDED_
+#ifndef PICOXML_H_INCLUDED
+#define PICOXML_H_INCLUDED
 
 /** 
  * PicoXMLParser: a single include file parser for an XML-like, but restricted language, adequate
@@ -42,7 +42,6 @@
  *  - SAX mode only. You have access to the current tag stack. 
  *  - Checks for proper tag nesting and not much else.
  *  - MISSING support: 
- *    - NO literal '>' inside attribute values. Use &gt;
  *    - No CDATA support
  *    - No DOCTYPE support
  *    - No processing of namespaces.
@@ -56,6 +55,7 @@
  * Usage: subclass PicoXMLParser, overriding the methods in the "protected:" section (look there 
  * for more details), call the constructor with your input, then call parse().
  */
+#include <limits.h>
 
 #include <string>
 #include <vector>
@@ -63,14 +63,19 @@
 #include <sstream>
 #include <iostream>
 
-// Expat compat
+// For client code compatibility when used in place of Expat
 typedef char XML_Char;
 
 class PicoXMLParser {
 public:
+    /**
+     * @param input is used by reference and must remain valid until our deletion.
+     */
     PicoXMLParser(const std::string& input)
         : m_input(input), m_pos(0) {}
-
+    /** Reject temporaries: the input is kept by reference (see above). */
+    PicoXMLParser(std::string&&) = delete;
+    
     virtual ~PicoXMLParser() = default;
     PicoXMLParser(const PicoXMLParser&) = delete;
     PicoXMLParser& operator=(const PicoXMLParser&) = delete;
@@ -86,7 +91,7 @@ public:
         return m_reason.str();
     }
     virtual std::string::size_type getCurrentByteIndex(void) {
-        return m_pos;
+        return m_pos == std::string::npos ? m_input.size() : m_pos;
     }
     
 protected:
@@ -140,7 +145,7 @@ protected:
     public:
         StackEl(const std::string& nm) : name(nm) {}
         std::string name;
-        std::string::size_type start_index;
+        std::string::size_type start_index{0};
         std::map<std::string,std::string> attributes;
         std::string data; // Derived class usage
     };
@@ -196,6 +201,12 @@ private:
     }
 
     bool _parse() {
+        m_pos = 0;
+        m_tagstack.clear();
+        m_path.clear();
+        m_reason.str("");
+        m_reason.clear();
+            
         // skip initial whitespace and XML decl. On success, returns with
         // current pos on first tag '<'
         if (!skipDecl()) {
@@ -216,7 +227,7 @@ private:
             }
             if (nomore()) {
                 if (!m_tagstack.empty()) {
-                    m_reason << "EOF hit inside open element at cpos " << m_pos;
+                    m_reason << "EOF hit inside open element " << m_tagstack.back() << '\n';
                     return false;
                 }
                 return true;
@@ -229,62 +240,66 @@ private:
                 m_reason << "EOF within tag";
                 return false;
             }
-            std::string::size_type spos = m_pos;
-            int isendtag = m_input[m_pos] == '/' ? 1 : 0;
 
-            skipStr(">");
-            if (m_pos == std::string::npos || m_pos <= spos + 1) {
-                m_reason << "Empty tag or EOF inside tag. pos " << spos;
+            auto tagstart = m_pos;
+
+            int isendtag = m_input[m_pos] == '/' ? 1 : 0;
+            m_pos += isendtag;
+
+            std::map<std::string, std::string> attrs;
+            std::string tagname;
+            bool emptyel{false};
+            if (!parsetag(tagname, attrs, emptyel)) {
                 return false;
             }
-
-            int emptyel = m_input[m_pos-2] == '/' ? 1 : 0;
             if (emptyel && isendtag) {
-                m_reason << "Bad tag </xx/> at cpos " << spos;
+                m_reason << "Bad tag </xx/> at cpos " << tagstart;
                 return false;
             }
                     
-            std::string tag = m_input.substr(spos + isendtag, m_pos - (spos + 1 + isendtag + emptyel));
-            //std::cerr << "TAG NAME [" << tag << "]\n";
-            trimtag(tag);
-            std::map<std::string, std::string> attrs;
-            if (!parseattrs(tag, attrs)) {
-                return false;
-            }
             if (isendtag) {
-                if (m_tagstack.empty() || tag.compare(m_tagstack.back())) {
-                    m_reason << "Closing not open tag " << tag << " at cpos " << m_pos;
+                if (m_tagstack.empty() || tagname != m_tagstack.back()) {
+                    m_reason << "Closing not open tag " << tagname << " at cpos " << m_pos;
                     return false;
                 }
-                _endelem(tag);
+                _endelem(tagname);
             } else {
-                _startelem(tag, attrs, emptyel);
+                _startelem(tagname, attrs, emptyel);
             }
             if (!_chardata()) {
                 return false;
             }
         }
-        return false;
     }
 
     bool _chardata() {
         std::string::size_type spos = m_pos;
         m_pos = m_input.find("<", m_pos);
-        if (nomore()) {
-            return true;
-        }
-        if (m_pos != spos) {
-            std::string data{unQuote(m_input.substr(spos, m_pos - spos))};
+        auto epos = m_pos == std::string::npos ? m_input.size() : m_pos;
+        if (epos != spos) {
+            std::string data{unQuote(spos, epos)};
             if (m_unquoteError) {
                 return false;
             }
+            if (m_tagstack.empty()) {
+                // Whitespace between or after top-level elements is allowed,
+                // other plain text outside the root element is not.
+                if (data.find_first_not_of(" \t\n\r") != std::string::npos) {
+                    m_reason << "Discarding unexpected plain text at cpos " << spos;
+                    return false;
+                }
+                return true;
+            }
             characterData(data);
-            CharacterData(data.c_str(), static_cast<int>(data.size()));
+            if (data.size() < INT_MAX)
+                CharacterData(data.c_str(), static_cast<int>(data.size()));
         }
         return true;
     }
     
-    bool nomore(int sz = 0) const {
+    bool nomore(std::string::size_type sz = 0) const {
+        if (sz > m_input.size())
+            return true;
         return m_pos == std::string::npos || m_pos >= m_input.size() - sz;
     }
     bool skipWS(const std::string& in, std::string::size_type& pos) {
@@ -301,21 +316,15 @@ private:
             m_pos += str.size();
         return m_pos != std::string::npos;
     }
-    int peek(int sz = 0) const {
-        if (nomore(sz))
+    int peek(std::string::size_type sz = 0) const {
+        if (nomore(sz+1))
             return -1;
         return m_input[m_pos + 1 + sz];
-    }
-    void trimtag(std::string& tag) {
-        auto trimpos = tag.find_last_not_of(" \t\n\r");
-        if (trimpos != std::string::npos)
-            tag.resize(trimpos + 1);
     }
 
     bool skipDecl() {
         for (;;) {
             if (!skipWS(m_input, m_pos)) {
-                m_reason << "EOF during initial ws skip";
                 return true;
             }
             if (m_input[m_pos] != '<') {
@@ -356,102 +365,156 @@ private:
         }
         return true;
     }
-    
-    bool parseattrs(std::string& tag, std::map<std::string, std::string>& attrs) {
-        //std::cerr << "parseattrs: [" << tag << "]\n";
-        attrs.clear();
-        std::string::size_type spos = tag.find_first_of(" \t\n\r");
-        if (spos == std::string::npos)
-            return true;
-        std::string tagname = tag.substr(0, spos);
-        //std::cerr << "tag name [" << tagname << "] pos " << spos << "\n";
-        skipWS(tag, spos);
 
+    // We get called with the position at the first character of the tag name
+    bool parsetag(std::string& tagname, std::map<std::string, std::string>& attrs, bool& emptyel) {
+        //std::cerr << "= parsetag: pos " << m_pos << " input [" << m_input[m_pos] << "]\n";
+        attrs.clear();
+
+        std::string::size_type epos = m_input.find_first_of(" \t\n\r/>", m_pos);
+        if (epos == std::string::npos) {
+            m_reason << "Can't compute tag name at cpos " << m_pos;
+            return false;
+        }
+
+        tagname = m_input.substr(m_pos, epos-m_pos);
+        if (tagname.empty()) {
+            m_reason << "Empty tag name at cpos " << m_pos;
+            return false;
+        }
+        m_pos = epos;
+        // std::cerr << "tag name [" << tagname << "]\n";
+        if (!skipWS(m_input, m_pos)) {
+            m_reason << "EOF within tag " << tagname << " at cpos " << m_pos;
+            return false;
+        }
         for (;;) {
-            //std::cerr << "top of loop [" << tag.substr(spos) << "]\n";
-            std::string::size_type epos = tag.find_first_of(" \t\n\r=", spos);
-            if (epos == std::string::npos) {
-                m_reason << "Bad attributes syntax at cpos " << m_pos + epos;
+            // Pos after tag name or after parsed attribute, whitespace skipped
+
+            // Check for end of tag.
+            if (m_input[m_pos] == '/') {
+                m_pos++;
+                if (nomore()) {
+                    m_reason << "EOF within tag " << tagname << " at cpos " << m_pos;
+                    return false;
+                }
+                if (m_input[m_pos] != '>') {
+                    m_reason << "Bad closing tag syntax" << tagname << " at cpos " << m_pos;
+                    return false;
+                }
+                emptyel = true;
+                m_pos++;
+                return true;
+            } else if (m_input[m_pos] == '>') {
+                emptyel = false;
+                m_pos++;
+                return true;
+            }                
+
+            if (nomore()) {
+                m_reason << "EOF inside tag " << tagname << " at cpos " << m_pos;
                 return false;
             }
-            std::string attrnm = tag.substr(spos, epos - spos);
+                
+            //std::cerr << " pos " << m_pos << " c [" << m_input[m_pos] << "]\n";
+            epos = m_input.find_first_of(" \t\n\r=", m_pos);
+            if (epos == std::string::npos) {
+                m_reason << "Bad attribute syntax at cpos " << m_pos;
+                return false;
+            }
+            std::string attrnm = m_input.substr(m_pos, epos - m_pos);
             if (attrnm.empty()) {
-                m_reason << "Empty attribute name ?? at cpos " << m_pos + epos;
+                m_reason << "Empty attribute name ?? at cpos " << m_pos;
                 return false;
             }
-            //std::cerr << "attr name [" << attrnm << "]\n";
-            skipWS(tag, epos);
-            if (epos == std::string::npos || epos == tag.size() - 1 ||
-                tag[epos] != '=') {
-                m_reason <<"Missing equal sign or value at cpos " << m_pos+epos;
+            m_pos = epos;
+            //std::cerr << "attr name [" << attrnm << "] pos now " << m_pos << "\n";
+
+            skipWS(m_input, m_pos);
+            if (m_pos == std::string::npos || nomore() || m_input[m_pos] != '=') {
+                m_reason <<"Missing equal sign or value at cpos " << m_pos;
                 return false;
             }
-            epos++;
-            skipWS(tag, epos);
+            m_pos++;
+            if (!skipWS(m_input, m_pos)) {
+                m_reason << "EOF inside tag " << tagname << " at cpos " << m_pos;
+                return false;
+            }
             char qc{0};
-            if ((tag[epos] != '"' && tag[epos] != '\'') ||
-                epos == tag.size() - 1) {
-                m_reason << "Missing quote or value at cpos " << m_pos+epos;
+            if (m_input[m_pos] != '"' && m_input[m_pos] != '\'') {
+                m_reason << "Missing quote or value at cpos " << m_pos;
                 return false;
             }
-            qc = tag[epos];
-            spos = epos + 1;
-            epos = tag.find_first_of(qc, spos);
+            //std::cerr << "Found quote at pos " << m_pos << "\n";
+            qc = m_input[m_pos];
+            m_pos++;
+            epos = m_input.find_first_of(qc, m_pos);
             if (epos == std::string::npos) {
-                m_reason << "Missing closing quote at cpos " << m_pos+spos;
+                m_reason << "Missing closing quote at cpos " << m_pos;
                 return false;
             }
-            attrs[attrnm] = unQuote(tag.substr(spos, epos - spos));
+            if (attrs.find(attrnm) != attrs.end()) {
+                m_reason << "Duplicate attribute " << attrnm << " in tag " << tagname;
+                return false;
+            }
+            attrs[attrnm] = unQuote(m_pos, epos);
             if (m_unquoteError) {
                 return false;
             }
             //std::cerr << "attr value [" << attrs[attrnm] << "]\n";
-            if (epos == tag.size() - 1) {
-                break;
+            m_pos = epos;
+            if (nomore()) {
+                m_reason << "EOF within tag " << tagname << " at cpos " << m_pos;
+                return false;
             }
-            epos++;
-            skipWS(tag, epos);
-            if (epos == tag.size() - 1) {
-                break;
+            m_pos++;
+            if (!skipWS(m_input, m_pos)) {
+                m_reason << "EOF within tag " << tagname << " at cpos " << m_pos;
+                return false;
             }
-            spos = epos;
         }
-        tag = tagname;
-        return true;
     }
 
-    std::string unQuote(const std::string &s) {
+    // Unquote inside attribute value or character data.
+    // @param sbeg points to the first character.
+    // @param send points to the first character after the data to process.
+    std::string unQuote(std::string::size_type sbeg, std::string::size_type send) {
         static const std::string e_quot{"quot"};
         static const std::string e_amp{"amp"};
         static const std::string e_apos{"apos"};
         static const std::string e_lt{"lt"};
         static const std::string e_gt{"gt"};
+        static const std::string e_nl{"#10"};
+        static const std::string e_cr{"#13"};
 
-        m_unquoteError = false;
+        //std::cerr << "unQUote: sbeg " << sbeg << " send " << send << '\n';
         std::string out;
-        out.reserve(s.size());
-        std::string::const_iterator it = s.begin();
-        std::string::size_type epos = 0;
-        while (it != s.end()) {
-            if (*it != '&') {
-                out += *it++;
+        m_unquoteError = false;
+        if (send < sbeg || send > m_input.size()) {
+            m_unquoteError = true;
+            return out;
+        }
+        out.reserve(send - sbeg);
+        while (sbeg < send) {
+            if (m_input[sbeg] != '&') {
+                out += m_input[sbeg++];
                 continue;
             }
             // Position: m_pos minus the string size (including 2 quotes) plus position inside s
-            epos = m_pos - (s.size() + 2) + it - s.begin();
-            ++it;
+            auto entstart = sbeg;
+            ++sbeg;
             std::string code;
-            while (it != s.end() && *it != ';') {
-                code += *it++;
+            while (sbeg < send && m_input[sbeg] != ';') {
+                code += m_input[sbeg++];
             }
-            if (it == s.end()) {
+            if (sbeg == send) {
                 // Unexpected
-                m_reason << "End of quoted string, inside entity name at cpos " << epos;
+                m_reason << "End of quoted string, inside entity name at cpos " << entstart;
                 m_unquoteError = true;
                 out.clear();
                 break;
             }
-            ++it;
+            ++sbeg;
             if (code == e_quot) {
                 out += '"';
             } else if (code == e_amp) {
@@ -462,12 +525,19 @@ private:
                 out += '<';
             } else if (code == e_gt) {
                 out += '>';
+            } else if (code == e_nl) {
+                out += '\n';
+            } else if (code == e_cr) {
+                out += '\r';
+            } else {
+                out += '&' + code + ';';
             }
+                       
         }
         return out;
     }
 
     std::vector<const char *> m_vattrs;
-    bool m_unquoteError;
+    bool m_unquoteError{false};
 };
-#endif /* _PICOXML_H_INCLUDED_ */
+#endif /* PICOXML_H_INCLUDED */

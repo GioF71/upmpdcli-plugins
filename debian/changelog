@@ -1,3 +1,12 @@
+upmpdcli (1.10.1-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
+
+  * Media Server: Fix error in cmdtalkplugin: calls to log would make
+    the process exit.
+  * Media Server: Subsonic plugin update.
+  * Fix scctl build.
+  
+ -- Jean-Francois Dockes <jf@dockes.org>  Tue, 10 Nov 2026 10:28:00 +0100
+
 upmpdcli (1.10.0-1~ppaPPAVERS~SERIES1) SERIES; urgency=low
 
   * Media server: support custom icons for plugins

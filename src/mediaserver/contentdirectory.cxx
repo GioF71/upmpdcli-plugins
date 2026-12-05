@@ -42,7 +42,7 @@ static std::string autorootalias;
 class ContentDirectory::Internal {
 public:
     Internal(ContentDirectory *sv, MediaServer *dv)
-    : service(sv), msdev(dv), updateID("1") {
+    : service(sv), msdev(dv) {
         maybeInitConfig();
     }
 
@@ -113,7 +113,7 @@ public:
     string upnphost;
     int upnpport{0};
     string rootalias;
-    string updateID;
+    uint32_t updateID{0};
 };
 
 static const string sTpContentDirectory("urn:schemas-upnp-org:service:ContentDirectory:1");
@@ -168,7 +168,7 @@ int ContentDirectory::actGetSystemUpdateID(const SoapIncoming& sc, SoapOutgoing&
 {
     LOGDEB("ContentDirectory::actGetSystemUpdateID: " << "\n");
 
-    std::string out_Id = m->updateID;
+    std::string out_Id = std::to_string(m->updateID);
     data.addarg("Id", out_Id);
     return UPNP_E_SUCCESS;
 }
@@ -442,7 +442,8 @@ int ContentDirectory::actBrowse(const SoapIncoming& sc, SoapOutgoing& data)
 
     // Go fetch
     vector<UpSong> entries;
-    size_t totalmatches = 0;
+    int totalmatches = 0;
+    uint32_t updateid = 0;
     if (!in_ObjectID.compare("0")) {
         // Root directory: we do this ourselves
         if (bf == CDPlugin::BFChildren) {
@@ -457,7 +458,14 @@ int ContentDirectory::actBrowse(const SoapIncoming& sc, SoapOutgoing& data)
         CDPlugin *plg = m->pluginForApp(app);
         if (plg) {
             totalmatches = plg->browse(in_ObjectID, in_StartingIndex, in_RequestedCount, entries,
-                                       sortcrits, bf);
+                                       updateid, sortcrits, bf);
+            if (totalmatches < 0) {
+                LOGERR("ContentDirectory::Browse: unknown or disabled app: [" << app << "]\n");
+                return UPNP_E_INTERNAL_ERROR;
+            }
+            if (updateid) {
+                LOGDEB0("ContentDirectory::Browse: got updateid " << updateid << '\n');
+            }
         } else {
             LOGERR("ContentDirectory::Browse: unknown or disabled app: [" << app << "]\n");
             return UPNP_E_INVALID_PARAM;
@@ -467,7 +475,9 @@ int ContentDirectory::actBrowse(const SoapIncoming& sc, SoapOutgoing& data)
     // Process and send out result
     out_NumberReturned = std::to_string(entries.size());
     out_TotalMatches = std::to_string(totalmatches);
-    out_UpdateID = m->updateID;
+    out_UpdateID = updateid ? std::to_string(updateid) : std::to_string(m->updateID);
+    if (updateid > m->updateID)
+        m->updateID = updateid;
     out_Result = headDIDL();
     for (unsigned int i = 0; i < entries.size(); i++) {
         out_Result += entries[i].didl();
@@ -573,7 +583,7 @@ int ContentDirectory::actSearch(const SoapIncoming& sc, SoapOutgoing& data)
     // Process and send out result
     out_NumberReturned = std::to_string(entries.size());
     out_TotalMatches = std::to_string(totalmatches);
-    out_UpdateID = m->updateID;
+    out_UpdateID = std::to_string(m->updateID);
     out_Result = headDIDL();
     for (unsigned int i = 0; i < entries.size(); i++) {
         LOGDEB1("Search result title: " << entries[i].title << "\n");

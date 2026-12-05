@@ -65,6 +65,7 @@ public:
     /// @return total number of matched entries in container
     virtual int browse(
         const std::string& objid, int stidx, int cnt, std::vector<UpSong>& entries,
+        uint32_t& updateid,
         const std::vector<std::string>& sortcrits = std::vector<std::string>(),
         BrowseFlag flg = BFChildren) = 0;
 

@@ -1,4 +1,4 @@
-/* Copyright (C) 2004-2018 J.F.Dockes
+/* Copyright (C) 2004-2026 J.F.Dockes
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU Lesser General Public License as published by
  *   the Free Software Foundation; either version 2.1 of the License, or
@@ -23,12 +23,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/select.h>
 #include <sys/time.h>
+#ifdef HAVE_SETRLIMIT
 #include <sys/resource.h>
+#endif
 #include <fcntl.h>
 #include <errno.h>
 #include <signal.h>
@@ -40,6 +43,7 @@
 #include <string>
 #include <stdexcept>
 #include <sstream>
+#include <memory>
 #ifdef HAVE_SPAWN_H
 #ifndef __USE_GNU
 #define __USE_GNU
@@ -270,9 +274,26 @@ public:
         // definitely tried to call killpg(-1,) from time to time.
         pid_t grp;
         if (m_parent->m_pid > 0 && (grp = getpgid(m_parent->m_pid)) > 0) {
-            LOGDEB("ExecCmd: pid " << m_parent->m_pid << " killpg(" << grp <<
-                   ", SIGTERM)\n");
-            int ret = killpg(grp, SIGTERM);
+            // If the child is not in its own process group (EXF_NOSETPG, or
+            // setpgid() failed in both parent and child), killpg() would
+            // signal our own process group, including this process. In that
+            // case, only signal the child pid.
+            const bool usegroup = grp != getpgrp();
+            auto sendsig = [&](int sig) {
+                int ret;
+                if (usegroup) {
+                    LOGDEB("ExecCmd: pid " << m_parent->m_pid << " killpg(" <<
+                           grp << ", " << sig << ")\n");
+                    ret = killpg(grp, sig);
+                } else {
+                    LOGDEB("ExecCmd: pid " << m_parent->m_pid << " kill(" <<
+                           m_parent->m_pid << ", " << sig << ")\n");
+                    ret = kill(m_parent->m_pid, sig);
+                }
+                return ret;
+            };
+
+            int ret = sendsig(SIGTERM);
             if (ret == 0) {
                 int ms_slept{0};
                 for (int i = 0; ; i++) {
@@ -287,8 +308,9 @@ public:
                     // killtimeout == -1 -> never KILL
                     if (m_parent->m_killTimeoutMs >= 0 &&
                         ms_slept >= m_parent->m_killTimeoutMs) {
-                        LOGDEB("ExecCmd: killpg(" << grp << ", SIGKILL)\n");
-                        killpg(grp, SIGKILL);
+                        LOGDEB("ExecCmd: pid " << m_parent->m_pid <<
+                               " timeout, sending SIGKILL\n");
+                        sendsig(SIGKILL);
                         (void)waitpid(m_parent->m_pid, &status, WNOHANG);
                         break;
                     }
@@ -345,6 +367,7 @@ inline void ExecCmd::Internal::dochild(const string& cmd, const char **argv, con
     // going to mess with the global process signal disposition.
 
     if (signal(SIGTERM, SIG_DFL) == SIG_ERR) {
+        // can't log. Keep this for temp testing possibly
         //LOGERR("ExecCmd::DOCHILD: signal() failed, errno " << errno << "\n");
     }
     sigset_t sset;
@@ -407,7 +430,7 @@ inline void ExecCmd::Internal::dochild(const string& cmd, const char **argv, con
             if (fd != 2) {
                 dup2(fd, 2);
             }
-            lseek(2, 0, 2);
+            lseek(2, 0, SEEK_END);
         }
     }
 
@@ -425,11 +448,15 @@ inline void ExecCmd::Internal::dochild(const string& cmd, const char **argv, con
 void ExecCmd::setrlimit_as(int mbytes)
 {
 #ifdef HAVE_SETRLIMIT
-    if (mbytes > 2000 && sizeof(rlim_t) < 8) {
+    if (mbytes < 0 || (mbytes > 2000 && sizeof(rlim_t) < 8)) {
         // Impossible limit, don't use it
         m->m_rlimit_as_bytes = 0;
+    } else {
+        m->m_rlimit_as_bytes = static_cast<rlim_t>(mbytes) * 1024 * 1024;
     }
-    m->m_rlimit_as_bytes = static_cast<rlim_t>(mbytes) * 1024 * 1024;
+#else
+    PRETEND_USE(mbytes);
+    LOGDEB0("ExecCmd::setrlimit does nothing because HAVE_SETRLIMIT was unset by build\n");
 #endif
 }
 
@@ -474,12 +501,14 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
     }
     // Fill up argv
     argv[0] = cmd.c_str();
-    int i = 1;
-    for (const auto& arg : args) {
-        argv[i++] = arg.c_str();
+    {
+        int i = 1;
+        for (const auto& arg : args) {
+            argv[i++] = arg.c_str();
+        }
+        argv[i] = nullptr;
     }
-    argv[i] = nullptr;
-
+    
     // Environment. We first merge our environment and the specified
     // variables in a map<string,string>, overriding existing values,
     // then generate an appropriate char*[]
@@ -503,7 +532,7 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
     }        
 
     // Allocate space for the array + string storage in one block.
-    unsigned int allocsize = (envmap.size() + 2) * sizeof(char *);
+    size_t allocsize = (envmap.size() + 2) * sizeof(char *);
     for (const auto& it : envmap) {
         allocsize += it.first.size() + 1 + it.second.size() + 1;
     }
@@ -514,7 +543,7 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
         return -1;
     }
     // Copy to new env array
-    i = 0;
+    int i = 0;
     char *cp = ((char *)envv) + (envmap.size() + 2) * sizeof(char *);
     for (const auto& it : envmap) {
         strcpy(cp, (it.first + "=" + it.second).c_str());
@@ -540,11 +569,13 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
         posix_spawnattr_init(&attrs);
         short flags;
         posix_spawnattr_getflags(&attrs, &flags);
-
+#ifdef POSIX_SPAWN_USEVFORK;
         flags |=  POSIX_SPAWN_USEVFORK;
-
-        posix_spawnattr_setpgroup(&attrs, 0);
-        flags |= POSIX_SPAWN_SETPGROUP;
+#endif
+        if (!(m->m_flags & EXF_NOSETPG)) {
+            posix_spawnattr_setpgroup(&attrs, 0);
+            flags |= POSIX_SPAWN_SETPGROUP;
+        }
 
         sigset_t sset;
         sigemptyset(&sset);
@@ -582,16 +613,15 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
 #ifdef O_APPEND
             oflags |= O_APPEND;
 #endif
-            posix_spawn_file_actions_addopen(&facts, 2, m->m_stderrFile.c_str(),
-                                             oflags, 0600);
+            posix_spawn_file_actions_addopen(&facts, 2, m->m_stderrFile.c_str(), oflags, 0600);
         }
         LOGDEB1("using SPAWN\n");
 
         // posix_spawn() does not have any standard way to ask for
         // calling closefrom(). Afaik there is a solaris extension for this,
         // but let's just add all fds
-        for (int i = 3; i < libclf_maxfd(); i++) {
-            posix_spawn_file_actions_addclose(&facts, i);
+        for (int fd = 3; fd < libclf_maxfd(); fd++) {
+            posix_spawn_file_actions_addclose(&facts, fd);
         }
 
         int ret = posix_spawn(&m->m_pid, exe.c_str(), &facts, &attrs,
@@ -599,8 +629,9 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
         posix_spawnattr_destroy(&attrs);
         posix_spawn_file_actions_destroy(&facts);
         if (ret) {
-            LOGERR("ExecCmd::startExec: posix_spawn() failed. errno " << ret <<
-                   "\n");
+            LOGERR("ExecCmd::startExec: posix_spawn() failed. errno " << ret << "\n");
+            free(argv);
+            free(envv);
             return -1;
         }
     }
@@ -615,6 +646,8 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
     }
     if (m->m_pid < 0) {
         LOGERR("ExecCmd::startExec: fork(2) failed. errno " << errno << "\n");
+        free(argv);
+        free(envv);
         return -1;
     }
     if (m->m_pid == 0) {
@@ -637,9 +670,8 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
 
     // Set the process group for the child. This is also done in the
     // child process see wikipedia(Process_group)
-    if (setpgid(m->m_pid, m->m_pid)) {
-        // This can fail with EACCES if the son has already done execve
-        // (linux at least)
+    if (!(m->m_flags & EXF_NOSETPG) && setpgid(m->m_pid, m->m_pid)) {
+        // This can fail with EACCES if the son has already done execve (linux at least)
         LOGDEB2("ExecCmd: father setpgid(son)(" << m->m_pid << "," <<
                 m->m_pid << ") errno " << errno << " (ok)\n");
     }
@@ -651,16 +683,14 @@ int ExecCmd::startExec(const string& cmd, const vector<string>& args,
     if (has_input) {
         close(m->m_pipein[0]);
         m->m_pipein[0] = -1;
-        NetconCli *iclicon = new NetconCli();
-        iclicon->setconn(m->m_pipein[1]);
-        m->m_tocmd = std::shared_ptr<NetconCli>(iclicon);
+        m->m_tocmd = std::make_shared<NetconCli>();
+        m->m_tocmd->setconn(m->m_pipein[1]);
     }
     if (has_output) {
         close(m->m_pipeout[1]);
         m->m_pipeout[1] = -1;
-        NetconCli *oclicon = new NetconCli();
-        oclicon->setconn(m->m_pipeout[0]);
-        m->m_fromcmd = std::shared_ptr<NetconCli>(oclicon);
+        m->m_fromcmd = std::make_shared<NetconCli>();
+        m->m_fromcmd->setconn(m->m_pipeout[0]);
     }
 
     /* Don't want to undo what we just did ! */
@@ -689,8 +719,7 @@ public:
         LOGDEB1("ExecWriter: input m_cnt " << m_cnt << " input length " <<
                 m_input->length() << "\n");
         if (m_cnt >= m_input->length()) {
-            // Fd ready for more but we got none. Try to get data, else
-            // shutdown;
+            // Fd ready for more but we got none. Try to get data, else shutdown;
             if (!m_provide) {
                 shutdown();
                 return 0;
@@ -706,8 +735,7 @@ public:
             LOGDEB2("ExecWriter: provide m_cnt " << m_cnt <<
                     " input length " << m_input->length() << "\n");
         }
-        int ret = con->send(m_input->c_str() + m_cnt,
-                            m_input->length() - m_cnt);
+        int ret = con->send(m_input->c_str() + m_cnt, m_input->length() - m_cnt);
         LOGDEB2("ExecWriter: wrote " << (ret) << " to command\n");
         if (ret <= 0) {
             LOGERR("ExecWriter: data: can't write\n");
@@ -770,8 +798,7 @@ int ExecCmd::doexec(const string& cmd, const vector<string>& args,
                 LOGERR("ExecCmd::doexec: no connection from command\n");
                 return -1;
             }
-            oclicon->setcallback(std::shared_ptr<NetconWorker>
-                                 (new ExecReader(output, m->m_advise)));
+            oclicon->setcallback(std::make_shared<ExecReader>(output, m->m_advise));
             myloop.addselcon(m->m_fromcmd, Netcon::NETCONPOLL_READ);
             // Give up ownership
             m->m_fromcmd.reset();
@@ -783,8 +810,7 @@ int ExecCmd::doexec(const string& cmd, const vector<string>& args,
                 LOGERR("ExecCmd::doexec: no connection from command\n");
                 return -1;
             }
-            iclicon->setcallback(std::shared_ptr<NetconWorker>
-                                 (new ExecWriter(input, m->m_provide, m)));
+            iclicon->setcallback(std::make_shared<ExecWriter>(input, m->m_provide, m));
             myloop.addselcon(m->m_tocmd, Netcon::NETCONPOLL_WRITE);
             // Give up ownership
             m->m_tocmd.reset();
@@ -811,11 +837,11 @@ int ExecCmd::doexec(const string& cmd, const vector<string>& args,
         // The netcons don't take ownership of the fds: we have to close them
         // (have to do it before wait, this may be the signal the child is
         // waiting for exiting).
-        if (input) {
+        if (input && m->m_pipein[1] >= 0) {
             close(m->m_pipein[1]);
             m->m_pipein[1] = -1;
         }
-        if (output) {
+        if (output && m->m_pipeout[0] >= 0) {
             close(m->m_pipeout[0]);
             m->m_pipeout[0] = -1;
         }
@@ -844,7 +870,7 @@ int ExecCmd::send(const string& data)
             break;
         }
         int n = con->send(data.c_str() + nwritten, data.length() - nwritten);
-        if (n < 0) {
+        if (n <= 0) {
             LOGERR("ExecCmd::send: send failed\n");
             return -1;
         }
@@ -864,6 +890,10 @@ int ExecCmd::receive(string& data, int cnt)
     char buf[BS];
     int ntot = 0;
     do {
+        if (m->m_killRequest) {
+            LOGINFO("ExecCmd::receive: cancel request\n");
+            break;
+        }
         int toread = cnt > 0 ? MIN(cnt - ntot, BS) : BS;
         int n = con->receive(buf, toread);
         if (n < 0) {
@@ -884,7 +914,7 @@ int ExecCmd::getline(string& data)
 {
     NetconCli *con = m->m_fromcmd.get();
     if (nullptr == con) {
-        LOGERR("ExecCmd::receive: inpipe is closed\n");
+        LOGERR("ExecCmd::getline: inpipe is closed\n");
         return -1;
     }
     const int BS = 1024;
@@ -898,6 +928,10 @@ int ExecCmd::getline(string& data)
     // timeout, which is why I think that the goto is more expressive
     // than a loop
 again:
+    if (m->m_killRequest) {
+        LOGINFO("ExecCmd::geline: cancel request\n");
+        return -1;
+    }
     int n = con->getline(buf, BS, timeosecs);
     if (n < 0) {
         if (con->timedout()) {
@@ -932,10 +966,14 @@ public:
 int ExecCmd::getline(string& data, int timeosecs)
 {
     GetlineWatchdog gwd(timeosecs);
+    ExecCmdAdvise *old = m->m_advise;
     setAdvise(&gwd);
     try {
-        return getline(data);
+        auto ret = getline(data);
+        m->m_advise = old;
+        return ret;
     } catch (...) {
+        m->m_advise = old;
         return -1;
     }
 }
@@ -1005,7 +1043,7 @@ bool ExecCmd::maybereap(int *status)
 }
 
 // Static
-bool ExecCmd::backtick(const vector<string> cmd, string& out)
+bool ExecCmd::backtick(const vector<string>& cmd, string& out)
 {
     if (cmd.empty()) {
         LOGERR("ExecCmd::backtick: empty command\n");
@@ -1033,6 +1071,9 @@ std::string ExecCmd::waitStatusAsString(int wstatus)
         }
         if (WCOREDUMP(wstatus)) {
             oss << "(core dumped)";
+        }
+        if (WIFSTOPPED(wstatus)) {
+            oss << "(stopped)";
         }
     }
     return oss.str();
@@ -1110,9 +1151,11 @@ void ReExec::insertArgs(const vector<string>& args, int idx)
 
 void ReExec::removeArg(const string& arg)
 {
-    for (auto it = m_argv.begin(); it != m_argv.end(); it++) {
+    for (auto it = m_argv.begin(); it != m_argv.end();) {
         if (*it == arg) {
             it = m_argv.erase(it);
+        } else {
+            ++it;
         }
     }
 }
@@ -1120,7 +1163,10 @@ void ReExec::removeArg(const string& arg)
 // Reexecute myself, as close as possible to the initial exec
 void ReExec::reexec()
 {
-
+    if (m_argv.empty()) {
+        LOGERR("ReExec::reexec: called but the argument vector is empty\n");
+        return;
+    }
 #if 0
     char *cwd;
     cwd = getcwd(0, 0);
@@ -1168,4 +1214,5 @@ void ReExec::reexec()
     argv[i] = nullptr;
     LOGDEB("ReExec: " << m_argv[0] << " " << stringsToString(m_argv) << '\n');
     execvp(m_argv[0].c_str(), (char *const*)argv);
+    LOGSYSERR("ReExec", "execvp", m_argv[0]);
 }

@@ -212,6 +212,10 @@ public:
     ~DirtySmartBuf() { delete [] m_buf; }
     DirtySmartBuf(const DirtySmartBuf&) = delete;
     DirtySmartBuf& operator=(const DirtySmartBuf&) = delete;
+    void delandresize(size_t nsz) {
+        delete [] m_buf;
+        m_buf = new char[nsz];
+    }
     char *buf() { return m_buf; }
   private:
     char *m_buf;
