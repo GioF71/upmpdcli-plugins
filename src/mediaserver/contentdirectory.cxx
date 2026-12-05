@@ -114,6 +114,7 @@ public:
     int upnpport{0};
     string rootalias;
     uint32_t updateID{0};
+    uint32_t prevUpdateID{0};
 };
 
 static const string sTpContentDirectory("urn:schemas-upnp-org:service:ContentDirectory:1");
@@ -144,6 +145,18 @@ ContentDirectory::ContentDirectory(MediaServer *dev, bool enabled)
 ContentDirectory::~ContentDirectory()
 {
     delete m;
+}
+
+bool ContentDirectory::getEventData(bool all, std::vector<std::string>& names,
+                                    std::vector<std::string>& values)
+{
+    unordered_map<string, string> newstate;
+    if (all || m->updateID != m->prevUpdateID) {
+        names.push_back("SystemUpdateID");
+        values.push_back(std::to_string(m->updateID));
+        m->prevUpdateID = m->updateID;
+    }
+    return true;
 }
 
 int ContentDirectory::actGetSearchCapabilities(const SoapIncoming& sc, SoapOutgoing& data)

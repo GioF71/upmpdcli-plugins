@@ -37,9 +37,9 @@ public:
     AVTransport(UpMpd *dev, UpMpdMediaRenderer *udev, bool noev);
 
     virtual bool getEventData(bool all, std::vector<std::string>& names, 
-                              std::vector<std::string>& values);
+                              std::vector<std::string>& values) override;
 
-    virtual const std::string serviceErrString(int) const;
+    virtual const std::string serviceErrString(int) const override;
     void onMpdEvent(const MpdStatus*);
 
     void setOHP(OHPlaylist *ohp) {

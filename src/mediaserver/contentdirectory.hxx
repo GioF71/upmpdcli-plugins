@@ -73,6 +73,9 @@ public:
 
     ~ContentDirectory();
 
+    virtual bool getEventData(bool all, std::vector<std::string>& names, 
+                              std::vector<std::string>& values) override;
+
     /// Check if the configuration indicates that the media server needs to be started.
     /// @param testonly if false also perform fs modifications (possibly create www root, copy icons, etc.
     static bool mediaServerNeeded(bool testonly);
