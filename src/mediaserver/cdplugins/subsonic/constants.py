@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 
 
 class PluginConstant(Enum):
-    PLUGIN_RELEASE = "0.10.0.rc5"
+    PLUGIN_RELEASE = "0.10.0"
     PLUGIN_NAME = "subsonic"
 
 

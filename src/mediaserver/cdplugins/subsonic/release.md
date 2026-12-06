@@ -1,6 +1,6 @@
 # Subsonic Plugin Release Notes
 
-## Release 0.10.0.rc5 (not yet released)
+## Release 0.10.0
 
 ### Important notes
 
