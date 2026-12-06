@@ -173,7 +173,7 @@ def build_album_properties(album: Album, album_metadata: AlbumMetadata | None = 
     # at this point I can just extract the album artist list
     res[AlbumPropertyKey.ALBUM_ARTIST.property_key] = list(album_artist_set)
     res[AlbumPropertyKey.ALBUM_ARTIST_WORD_INITIAL_F1.property_key] = list(string_util.word_initials(album_artist_set, initial_length=1))
-    res[AlbumPropertyKey.ALBUM_ARTIST_WORD_INITIAL_F2.property_key] = list(string_util.word_initials(album_artist_set, initial_length=2))
+    #res[AlbumPropertyKey.ALBUM_ARTIST_WORD_INITIAL_F2.property_key] = list(string_util.word_initials(album_artist_set, initial_length=2))
     res[AlbumPropertyKey.ALBUM_ARTIST_ID.property_key] = list(album_artist_id_set)
     # release types (don't complain about anomalies in release types again)
     release_types: list[str] = get_album_release_types(album=album, print_function=None).types
@@ -236,8 +236,9 @@ def build_album_properties_from_songs(
         for curr_song_artist in song_artist_list_by_type:
             song_artist_set.add(curr_song_artist.artist_name)
             song_artist_id_set.add(curr_song_artist.artist_id)
-    # set artist propery
+    # set artist properties
     res[AlbumPropertyKey.ARTIST.property_key] = list(song_artist_set)
+    res[AlbumPropertyKey.ARTIST_WORD_INITIAL_F1.property_key] = list(string_util.word_initials(song_artist_set, initial_length=1))
     res[AlbumPropertyKey.ARTIST_ID.property_key] = list(song_artist_id_set)
     # contributors
     contributor_name_set: set[str] = set()
@@ -249,6 +250,8 @@ def build_album_properties_from_songs(
             contributor_name_set.add(curr_song_contributor.artist_name)
             contributor_id_set.add(curr_song_contributor.artist_id)
     res[AlbumPropertyKey.CONTRIBUTOR.property_key] = list(contributor_name_set)
+    res[AlbumPropertyKey.CONTRIBUTOR_WORD_INITIAL_F1.property_key] = list(string_util.word_initials(contributor_name_set, initial_length=1))
+
     res[AlbumPropertyKey.CONTRIBUTOR_ID.property_key] = list(contributor_id_set)
     # title, track structure hash
     # This hash takes the array of track durations into account
@@ -948,6 +951,12 @@ def get_all_artists_in_album(album: Album, in_songs: bool = True) -> list[Artist
             if song_dict.artist_id not in artist_id_set:
                 occ_list.append(song_dict)
                 artist_id_set.add(song_dict.artist_id)
+        # contributors
+        song_contributors: list[SongContributor] = get_song_contributors(song=song)
+        for song_contributor in song_contributors:
+            if not song_contributor.artist_id in artist_id_set:
+                occ_list.append(ArtistsOccurrence(artist_id=song_contributor.artist_id, artist_name=song_contributor.artist_name))
+                artist_id_set.add(song_contributor.artist_id)
     return occ_list
 
 
@@ -2384,7 +2393,7 @@ def set_featured(obj: Any | None, target: dict[str, Any]):
             metadata_name=upmpdmeta.UpMpdMeta.FEATURED_ARTIST,
             metadata_value=artist_metadata.artist_name,
             target=target)
-        
+
 
 
 def set_song_metadata(

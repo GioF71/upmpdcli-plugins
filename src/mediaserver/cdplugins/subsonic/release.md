@@ -1,6 +1,6 @@
 # Subsonic Plugin Release Notes
 
-## Release 0.10.0.rc4 (not yet released)
+## Release 0.10.0.rc5 (not yet released)
 
 ### Important notes
 
@@ -47,6 +47,8 @@
 - Fix saving of album average bitrate
 - Track last played metadata set to "Never" when there is no data, so we get the information in upplay
 - Add year to track metadata (visible on upplay)
+- Database timeout configurable (defaults to 30 seconds)
+- Database busy timeout configurable (defaults to 30 seconds)
 - General code cleanup, fixes and optimizations
 
 ## Release 0.9.18

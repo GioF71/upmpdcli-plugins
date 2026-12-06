@@ -116,9 +116,11 @@ enablealbumpropertykeylabelinitialf2|Enable the album property key label initial
 enablealbumpropertykeylabelinitialf3|Enable the album property key label initial (first three)|False
 enablealbumpropertykeyhascoverart|Enable the album property key 'Has Cover Art'|True
 enablealbumpropertykeyhasmusicbrainz|Enable the album property key 'Has MusicBrainz'|True
-preloadsearchsize|Search count during preload, defaults to 100|50
-preloadlogeverynsearches|How often we want a feedback of what's loading|10
+preloadsearchsize|Search count during preload, defaults to 100|25
+preloadlogeverynsearches|How often we want a feedback of what's loading|20
 preloadyieldmillisec|How much to wait in order to allow the main thread and avoid those 'locked database' errors|10
+databasetimeout|Specify the timeout for the database|30
+databasebusytimeout|Specify the busy timeout for the database|30
 enableselftesting|Enable automatic self testing (especially useful when developing)|0
 mappingfilegroupings|Use a custom mapping file for groupings|<< None >>
 mappingfilegenres|Use a custom mapping file for genres|<< None >>

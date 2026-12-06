@@ -3480,17 +3480,25 @@ def __get_db_full_path() -> str:
         upmplgutils.getcachedir(constants.PluginConstant.PLUGIN_NAME.value),
         __get_db_filename())
 
+# try to read timeout once
+# as db connection is created continuously
+_database_timeout_seconds: int = config.get_config_param_as_int(constants.ConfigParam.DATABASE_TIMEOUT)
+_database_busy_timeout_seconds: int = config.get_config_param_as_int(constants.ConfigParam.DATABASE_BUSY_TIMEOUT)
+
 
 def __get_connection(timeout_seconds: float = 5.0) -> sqlite3.Connection:
     try:
         sqlite3.register_converter("TIMESTAMP", __adapt_flexible_timestamp)
-        # Use the timeout parameter (default is 5.0 seconds)
+        # Use the configurable timeout parameter
         connection = sqlite3.connect(
             __get_db_full_path(),
-            timeout=timeout_seconds,
+            timeout=float(_database_timeout_seconds),
             detect_types=sqlite3.PARSE_DECLTYPES | sqlite3.PARSE_COLNAMES
         )
         connection.execute("PRAGMA foreign_keys = ON;")
+        connection.execute("PRAGMA journal_mode=WAL;")
+        # apply busy timeout here as well
+        connection.execute(f"PRAGMA busy_timeout = {_database_busy_timeout_seconds * 1_000};")
         connection.create_function("simplify", 1, simplify)
         return connection
     except sqlite3.OperationalError as e:
@@ -4395,6 +4403,7 @@ def __create_migration(applies_on: int, migration_name: str, migration_function:
 
 def __init():
     verbose: bool = config.get_verbose_logging()
+    msgproc.log(f"persistence init: database timeout [{_database_timeout_seconds}]")
     __prepare_table_db_version()
     migrations: list[Migration] = [
         Migration(

@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 
 
 class PluginConstant(Enum):
-    PLUGIN_RELEASE = "0.10.0.rc4"
+    PLUGIN_RELEASE = "0.10.0.rc5"
     PLUGIN_NAME = "subsonic"
 
 
@@ -613,12 +613,12 @@ class ConfigParam(Enum):
 
     PRELOAD_SEARCH_SIZE = _ConfigParamData(
         "preloadsearchsize",
-        default_value=50,
+        default_value=25,
         description=("Search count during preload, defaults to 100"))
 
     PRELOAD_LOG_EVERY_N_SEARCHES = _ConfigParamData(
         "preloadlogeverynsearches",
-        default_value=10,
+        default_value=20,
         description=("How often we want a feedback of what's loading"))
 
     PRELOAD_YIELD_MILLISEC = _ConfigParamData(
@@ -626,6 +626,16 @@ class ConfigParam(Enum):
         default_value=10,
         description=("How much to wait in order to allow the main thread "
                      "and avoid those 'locked database' errors"))
+
+    DATABASE_TIMEOUT = _ConfigParamData(
+        "databasetimeout",
+        default_value=30,
+        description=("Specify the timeout for the database"))
+
+    DATABASE_BUSY_TIMEOUT = _ConfigParamData(
+        "databasebusytimeout",
+        default_value=30,
+        description=("Specify the busy timeout for the database"))
 
     ENABLE_SELF_TESTING = _ConfigParamData(
         "enableselftesting",

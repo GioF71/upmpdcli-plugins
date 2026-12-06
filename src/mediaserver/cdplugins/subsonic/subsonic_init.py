@@ -114,8 +114,9 @@ def subsonic_init():
         cache_dir: str = upmplgutils.getcachedir(constants.PluginConstant.PLUGIN_NAME.value)
         msgproc.log(f"Cache dir for [{constants.PluginConstant.PLUGIN_NAME.value}] is "
                     f"[{cache_dir}]")
+        db_version: str | None = persistence.get_db_version()
         msgproc.log(f"DB version for [{constants.PluginConstant.PLUGIN_NAME.value}] is "
-                    f"[{persistence.get_db_version()}]")
+            f"[{db_version if db_version is not None else 'None'}]")
         persistence.purge_spurious_caches()
         # display enabled/disabled album property keys
         enabled_album_property_key_list: list[AlbumPropertyKey] = config.get_enabled_album_property_key_list()

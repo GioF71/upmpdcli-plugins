@@ -2949,6 +2949,7 @@ def _create_browse_filter_value_entry(
 def handler_element_artist(objid, item_identifier: ItemIdentifier, entries: list) -> list:
     def msgproc_log(msg: str):
         msgproc.log(f"on_album {msg}")
+    verbose: bool = config.get_verbose_logging()
     artist_id: str = item_identifier.get(ItemIdentifierKey.THING_VALUE)
     ref_album_id: str = item_identifier.get(ItemIdentifierKey.ALBUM_ID_REF_FOR_ARTIST, None)
     if ref_album_id:
@@ -3169,10 +3170,11 @@ def handler_element_artist(objid, item_identifier: ItemIdentifier, entries: list
     artist_cover_art_url: str | None = subsonic_util.build_cover_art_url(item_id=artist_cover_art) if artist_cover_art else None
     album_id_set: set[str] = {x.album_id for x in contributions}
     contributed_albums: dict[str, AlbumMetadata] = persistence.get_album_metadata_dict(album_id_list=list(album_id_set))
-    msgproc_log(f"contributions artist_cover_art [{artist_cover_art}]")
-    msgproc_log(f"contributions artist_cover_art_url [{artist_cover_art_url}]")
-    msgproc_log(f"contributions album_id_set [{album_id_set}]")
-    msgproc_log(f"contributions loaded_md_count [{len(contributed_albums)}]")
+    if verbose:
+        msgproc_log(f"contributions artist_cover_art [{artist_cover_art}]")
+        msgproc_log(f"contributions artist_cover_art_url [{artist_cover_art_url}]")
+        msgproc_log(f"contributions album_id_set [{album_id_set}]")
+        msgproc_log(f"contributions loaded_md_count [{len(contributed_albums)}]")
     # album artist?
     by_album_artist: list[str] = [x.album_id for x in contributions if x.album_property_key == AlbumPropertyKey.ALBUM_ARTIST_ID.property_key]
     if len(by_album_artist) > 0:
