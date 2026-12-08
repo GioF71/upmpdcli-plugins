@@ -2007,11 +2007,26 @@ def match_supported_image_type_by_content_type(content_type: str | None) -> cons
     return None
 
 
+# item_id is used as a path component (cached cover art file name) and is
+# embedded in URLs, so only allow characters which cannot escape the cache
+# directory, be interpreted by glob, or alter the URL. Dashes and underscores
+# are included because some Subsonic-compatible servers use prefixed ids
+# (e.g. "al-123", "ar-456").
+_ITEM_ID_PATTERN: re.Pattern[str] = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def __is_valid_item_id(item_id: str) -> bool:
+    return _ITEM_ID_PATTERN.fullmatch(item_id) is not None
+
+
 def build_cover_art_url(
         item_id: str | None,
         force_save: bool = False,
         force_final_url: bool = False) -> str | None:
     if not item_id:
+        return None
+    if not __is_valid_item_id(item_id):
+        msgproc.log(f"build_cover_art_url invalid item_id [{item_id!r}]")
         return None
     start: float = time.time()
     if force_final_url or not config.get_config_param_as_bool(constants.ConfigParam.ENABLE_COVER_ART_INTERMEDIATE_URL):
@@ -2034,6 +2049,10 @@ def __validate_image_caching_enabled() -> bool:
 
 def __build_cover_art_url(item_id: str, force_save: bool = False) -> str | None:
     if not item_id or config.get_config_param_as_bool(constants.ConfigParam.DEFEAT_COVER_ART_URL):
+        return None
+    # defense in depth: item_id is used as a file name / glob pattern below
+    if not __is_valid_item_id(item_id):
+        msgproc.log(f"__build_cover_art_url invalid item_id [{item_id!r}]")
         return None
     cover_art_url: str = connector_provider.get().buildCoverArtUrl(item_id=item_id)
     if not cover_art_url:
