@@ -14,7 +14,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class SqlExecutor(Protocol):
@@ -30,7 +30,7 @@ class SqlSelector(Protocol):
     def __call__(
             self,
             sql: str,
-            parameters: tuple) -> list[any]:
+            parameters: tuple) -> list[Any]:
         ...
 
 
@@ -74,7 +74,7 @@ def create_simple_update_sql(
 def create_simple_select_sql(
         table_name: str,
         select_column_list: list[str],
-        where_column_list: list[str] = None) -> str:
+        where_column_list: list[str] | None = None) -> str:
     sql: str = f"""
         SELECT
             {', '.join(select_column_list)}
@@ -114,7 +114,7 @@ def neutral_execute_update(
 def neutral_select(
         sql_selector: SqlSelector,
         sql: str,
-        parameters: tuple) -> list[any]:
+        parameters: tuple) -> list[Any]:
     sql_selector(
         sql=sql,
         parameters=parameters)

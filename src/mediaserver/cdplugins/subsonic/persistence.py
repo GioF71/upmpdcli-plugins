@@ -18,9 +18,10 @@ import os
 import secrets
 import sqlite3
 import time
+from collections import defaultdict
 from collections.abc import Callable
 from enum import Enum
-from typing import Any
+from typing import Any, NamedTuple
 
 import sqlhelper
 import sqlite3util
@@ -42,13 +43,14 @@ import config
 import constants
 import datetime_util
 import metadata_converter
+import text_util
 from album_metadata import AlbumMetadata
 from album_property_key import (
+    AlbumPropertyKey,
     AlbumPropertyKeyOccurrence,
     AlbumPropertyKeyValue,
     AlbumPropertyValueOccurrence,
 )
-from album_property_metadata import AlbumPropertyMetadata
 from artist_from_album import ArtistFromAlbum
 from artist_metadata import ArtistMetadata
 from cache_type import CacheType
@@ -71,6 +73,7 @@ from persistence_tuple import (
     CoverSource,
     DuplicateAlbumInfo,
     DuplicateAlbumOccurrence,
+    PropertyByValue,
     get_cover_source_by_name,
 )
 from search_util import simplify
@@ -151,7 +154,7 @@ __song_metadata_model_pk_column_names: list[str] = [x.column_name.value for x in
 __song_metadata_model_non_pk_column_names: list[str] = [x.column_name.value for x in __song_metadata_model_non_pk_list]
 
 
-def __song_metadata_by_row(row) -> AlbumMetadata:
+def __song_metadata_by_row(row) -> SongMetadata:
     lst: list[SongMetadataModel] = __song_metadata_model_list
     song_metadata: SongMetadata = SongMetadata()
     meta: SongMetadataModel
@@ -169,7 +172,7 @@ def __artist_metadata_by_row(row) -> ArtistMetadata:
     return artist_metadata
 
 
-def __album_metadata_by_row(row) -> AlbumMetadata:
+def __album_metadata_by_row(row: Any) -> AlbumMetadata:
     lst: list[AlbumMetadataModel] = __album_metadata_model_list
     album_metadata: AlbumMetadata = AlbumMetadata()
     meta: AlbumMetadataModel
@@ -535,70 +538,19 @@ class ArtistEntry:
         return self.__artist_cover_art
 
 
-class ArtistRoleEntry:
-
-    def __init__(
-            self,
-            artist_role: str,
-            random_artist_id: str,
-            random_artist_name: str,
-            random_artist_cover_art: str):
-        self.__artist_role: str = artist_role
-        self.__random_artist_id: str = random_artist_id
-        self.__random_artist_name: str = random_artist_name
-        self.__random_artist_cover_art: str = random_artist_cover_art
-
-    @property
-    def artist_role(self) -> str:
-        return self.__artist_role
-
-    @property
-    def random_artist_id(self) -> str:
-        return self.__random_artist_id
-
-    @property
-    def random_artist_name(self) -> str:
-        return self.__random_artist_name
-
-    @property
-    def random_artist_cover_art(self) -> str:
-        return self.__random_artist_cover_art
+class ArtistRoleEntry(NamedTuple):
+    artist_role: str
+    random_artist_id: str
+    random_artist_name: str
+    random_artist_cover_art: str | None
 
 
-class ArtistRoleInitialEntry:
-
-    def __init__(
-            self,
-            artist_role: str,
-            artist_initial: str,
-            random_artist_id: str,
-            random_artist_name: str,
-            random_artist_cover_art: str):
-        self.__artist_role: str = artist_role
-        self.__artist_initial: str = artist_initial
-        self.__random_artist_id: str = random_artist_id
-        self.__random_artist_name: str = random_artist_name
-        self.__random_artist_cover_art: str = random_artist_cover_art
-
-    @property
-    def artist_role(self) -> str:
-        return self.__artist_role
-
-    @property
-    def artist_initial(self) -> str:
-        return self.__artist_initial
-
-    @property
-    def random_artist_id(self) -> str:
-        return self.__random_artist_id
-
-    @property
-    def random_artist_name(self) -> str:
-        return self.__random_artist_name
-
-    @property
-    def random_artist_cover_art(self) -> str:
-        return self.__random_artist_cover_art
+class ArtistRoleInitialEntry(NamedTuple):
+    artist_role: str
+    artist_initial: str
+    random_artist_id: str
+    random_artist_name: str
+    random_artist_cover_art: str | None
 
 
 def get_artist_roles(connection: sqlite3.Connection | None = None) -> list[ArtistRoleEntry]:
@@ -635,7 +587,7 @@ def get_artist_roles(connection: sqlite3.Connection | None = None) -> list[Artis
         sql=sql,
         parameters=())
     # Any?
-    res: list[str] = []
+    res: list[ArtistRoleEntry] = []
     for row in rows if rows else []:
         role_name: str = row[0]
         artist_id: str = row[1]
@@ -687,7 +639,7 @@ def get_artist_role_initials(artist_role: str, connection: sqlite3.Connection | 
         sql=sql,
         parameters=(artist_role,))
     # Any?
-    res: list[str] = []
+    res: list[ArtistRoleInitialEntry] = []
     for row in rows if rows else []:
         artist_initial: str = row[0]
         artist_id: str = row[1]
@@ -730,7 +682,7 @@ def get_artist_by_role_and_initial(
         sql=sql,
         parameters=t)
     # Any?
-    res: list[str] = []
+    res: list[ArtistEntry] = []
     for row in rows if rows else []:
         artist_id: str = row[0]
         artist_name: str = row[1]
@@ -786,10 +738,10 @@ def get_artist_id_list_by_display_name(
 
 def get_random_album_by_genre(
         genre_name: str,
-        connection: sqlite3.Connection | None = None) -> AlbumMetadata:
+        connection: sqlite3.Connection | None = None) -> AlbumMetadata | None:
     verbose: bool = config.get_verbose_logging()
     the_connection: sqlite3.Connection = get_working_connection(connection)
-    album_metadata: AlbumMetadata = None
+    album_metadata: AlbumMetadata | None = None
     column_list_names: list[str] = __album_metadata_model_all_column_names
     column_list_names_joined = ", ".join(column_list_names)
     sql_direct: str = f"""
@@ -808,8 +760,7 @@ def get_random_album_by_genre(
     if rows is not None and len(rows) > 0:
         if len(rows) > 1:
             raise PersistenceException(f"get_random_album_by_genre query #1 for [{genre_name}] should select a single record")
-        row: Any = rows[0]
-        album_metadata = __album_metadata_by_row(row=row)
+        album_metadata = __album_metadata_by_row(row=rows[0])
     else:
         if verbose:
             msgproc.log(f"get_random_album_by_genre query #1 for [{genre_name}] "
@@ -845,12 +796,12 @@ def get_random_album_by_genre(
         the_connection.close()
     if verbose:
         msgproc.log(f"get_random_album_by_genre for [{genre_name}] -> "
-                    f"album_id [{album_metadata.album_id}] "
-                    f"cover_art [{album_metadata.album_cover_art}]")
+                    f"album_id [{album_metadata.album_id if album_metadata else ''}] "
+                    f"cover_art [{album_metadata.album_cover_art if album_metadata else ''}]")
     return album_metadata
 
 
-def choose_artist_album_cover_art(lst: list[ArtistAlbumCoverArt]) -> ArtistAlbumCoverArt:
+def choose_artist_album_cover_art(lst: list[ArtistAlbumCoverArt]) -> ArtistAlbumCoverArt | None:
     if not lst or len(lst) == 0:
         # safeguard
         return None
@@ -987,7 +938,7 @@ def get_cover_art_list_by_artist_id_list(
             cover_source=get_cover_source_by_name(row[1]),
             object_id=object_id,
             cover_art=cover_art)
-        entry_list: list[ArtistAlbumCoverArt] = res.get(entry.artist_id, None)
+        entry_list: list[ArtistAlbumCoverArt] | None = res.get(entry.artist_id, None)
         if not entry_list:
             entry_list = []
             res[entry.artist_id] = entry_list
@@ -1004,7 +955,7 @@ def get_genre_list_by_artist_id(
     genre_list: list[str] = []
     # use album metadata
     sql_meta: str = f"""
-        SELECT DISTINCT({ColumnName.ALBUM_GENRE.value})
+        SELECT DISTINCT({ColumnName.ALBUM_GENRE_LIST.value})
             FROM {TableName.ALBUM_METADATA_V1.value}
             WHERE {ColumnName.ALBUM_ID.value} IN (
                 SELECT DISTINCT {ColumnName.ALBUM_ID.value} FROM (
@@ -1019,9 +970,10 @@ def get_genre_list_by_artist_id(
     rows: list[Any] = __get_sqlite3_selector(connection=the_connection)(sql=sql_meta, parameters=(artist_id, artist_id))
     # Any?
     for row in rows if rows else []:
-        genre: str = row[0]
-        if genre is not None and len(genre) > 0 and genre not in genre_list:
-            genre_list.append(genre)
+        g_list: list[str] = text_util.text_to_str_list(raw_value=row[0])
+        for genre in g_list:
+            if genre is not None and len(genre) > 0 and genre not in genre_list:
+                genre_list.append(genre)
     sql_genre: str = f"""
         SELECT DISTINCT(album_genre)
             FROM {TableName.ALBUM_GENRE_V1.value}
@@ -1065,12 +1017,12 @@ def get_oldest_metadata(
     return oldest.replace(tzinfo=datetime_util.get_default_timezone()) if oldest is not None and oldest.tzinfo is None else oldest
 
 
-def get_song_metadata(song_id: str, connection: sqlite3.Connection | None = None) -> AlbumMetadata:
+def _get_song_metadata_by_song_id(song_id: str, connection: sqlite3.Connection | None = None) -> SongMetadata | None:
     start: float = time.time()
-    result: SongMetadata = __load_song_metadata(song_id=song_id, connection=connection)
+    result: SongMetadata | None = __load_song_metadata(song_id=song_id, connection=connection)
     elapsed: float = time.time() - start
     if config.get_config_param_as_bool(constants.ConfigParam.TRACE_PERSISTENCE_OPERATIONS):
-        msgproc.log(f"get_song_metadata for song_id [{song_id}] "
+        msgproc.log(f"_get_song_metadata_by_song_id for song_id [{song_id}] "
                     f"executed in [{elapsed:.3f}] "
                     f"found [{result is not None}]")
     return result
@@ -1078,7 +1030,7 @@ def get_song_metadata(song_id: str, connection: sqlite3.Connection | None = None
 
 def get_album_metadata_dict(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, AlbumMetadata]:
     start: float = time.time()
-    result: dict[str, AlbumMetadata] = __load_album_metadata_list(album_id_list=album_id_list, connection=connection)
+    result: dict[str, AlbumMetadata] = __load_album_metadata_dict(album_id_list=album_id_list, connection=connection)
     elapsed: float = time.time() - start
     if config.get_config_param_as_bool(constants.ConfigParam.TRACE_PERSISTENCE_OPERATIONS):
         msgproc.log(f"get_album_metadata_dict for album_id list size [{len(album_id_list)}] "
@@ -1087,9 +1039,9 @@ def get_album_metadata_dict(album_id_list: list[str], connection: sqlite3.Connec
     return result
 
 
-def get_album_metadata(album_id: str, connection: sqlite3.Connection | None = None) -> AlbumMetadata:
+def get_album_metadata(album_id: str, connection: sqlite3.Connection | None = None) -> AlbumMetadata | None:
     start: float = time.time()
-    result: AlbumMetadata = __load_album_metadata(album_id=album_id, connection=connection)
+    result: AlbumMetadata | None = __load_album_metadata(album_id=album_id, connection=connection)
     elapsed: float = time.time() - start
     if config.get_config_param_as_bool(constants.ConfigParam.TRACE_PERSISTENCE_OPERATIONS):
         msgproc.log(f"get_album_metadata for album_id [{album_id}] "
@@ -1098,11 +1050,54 @@ def get_album_metadata(album_id: str, connection: sqlite3.Connection | None = No
     return result
 
 
-def get_artist_metadata(artist_id: str, connection: sqlite3.Connection | None = None) -> ArtistMetadata:
+def get_artist_metadata_dict(artist_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, ArtistMetadata]:
+    return __load_artist_metadata_dict(artist_id_list=artist_id_list, connection=connection)
+
+
+def get_artist_metadata(artist_id: str, connection: sqlite3.Connection | None = None) -> ArtistMetadata | None:
     return __load_artist_metadata(artist_id=artist_id, connection=connection)
 
 
-def find_artist_metadata_by_name(artist_name: str, connection: sqlite3.Connection | None = None) -> list[ArtistMetadata]:
+def find_properties_by_value(
+        property_value: str,
+        album_property_keys: list[AlbumPropertyKey],
+        connection: sqlite3.Connection | None = None) -> list[PropertyByValue]:
+    the_connection: sqlite3.Connection = get_working_connection(provided=connection)
+    select_column_list: list[str] = [m.column_name.value for m in [AlbumPropertyMetaModel.ALBUM_ID, AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY]]
+    select_columns: str = ", ".join(select_column_list)
+    prop_column_list: list[str] = [m.property_key for m in album_property_keys]
+    prop_values_qmarks: str = __create_qmark_list(num_qmark=len(album_property_keys))
+    sql: str = f"""
+        SELECT
+            {select_columns}
+        FROM
+            {TableName.ALBUM_PROPERTY_V1.value}
+        WHERE
+            {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} IN({prop_values_qmarks})
+            and
+            album_property_value = ?
+    """
+    # msgproc.log(sql)
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=sql,
+        parameters=tuple(prop_column_list + [property_value]))
+    result: list[PropertyByValue] = []
+    for row in rows if rows else []:
+        element: PropertyByValue = PropertyByValue(
+            album_id=row[0],
+            album_property_key=row[1],
+            album_property_value=property_value)
+        result.append(element)
+    if connection is None:
+        the_connection.close()
+    return result
+
+
+def find_artist_metadata_by_name(
+        artist_name: str,
+        offset: int,
+        count: int,
+        connection: sqlite3.Connection | None = None) -> list[ArtistMetadata]:
     the_connection: sqlite3.Connection = get_working_connection(provided=connection)
     select_column_list: list[str] = [m.column_name.value for m in ArtistMetadataModel]
     select_columns: str = ", ".join(select_column_list)
@@ -1121,7 +1116,7 @@ def find_artist_metadata_by_name(artist_name: str, connection: sqlite3.Connectio
                     WHERE
                         simplify({ArtistMetadataModel.ARTIST_NAME.column_name.value}) LIKE simplify(?) OR
                         simplify({ArtistMetadataModel.ARTIST_SORT_NAME.column_name.value}) LIKE simplify(?)
-                UNION ALL
+                UNION
                 SELECT
                     DISTINCT {AlbumArtistMetaModel.ARTIST_ID.column_name.value}
                 FROM
@@ -1134,11 +1129,12 @@ def find_artist_metadata_by_name(artist_name: str, connection: sqlite3.Connectio
                             {TableName.ALBUM_METADATA_V1.value}
                         WHERE
                             simplify({AlbumMetadataModel.ALBUM_DISPLAY_ARTIST.column_name.value}) LIKE simplify(?) OR
-                            simplify({AlbumMetadataModel.ALBUM_ARTIST.column_name.value}) LIKE simplify(?)));
+                            simplify({AlbumMetadataModel.ALBUM_ARTIST.column_name.value}) LIKE simplify(?)))
+        LIMIT ? OFFSET ?;
     """
     rows: list[Any] = __get_sqlite3_selector(the_connection)(
         sql=sql,
-        parameters=tuple(value_list))
+        parameters=tuple(value_list + [count, offset]))
     result: list[ArtistMetadata] = []
     for row in rows if rows else []:
         artist: ArtistMetadata = __artist_metadata_by_row(row=row)
@@ -1238,7 +1234,7 @@ def get_working_connection(provided: sqlite3.Connection | None = None, timeout_s
     return provided if provided is not None else __get_connection(timeout_seconds=timeout_seconds)
 
 
-def __load_song_metadata(song_id: str, connection: sqlite3.Connection | None = None) -> AlbumMetadata:
+def __load_song_metadata(song_id: str, connection: sqlite3.Connection | None = None) -> SongMetadata | None:
     the_connection: sqlite3.Connection = get_working_connection(connection)
     t = ((song_id,))
     q: str = sqlhelper.create_simple_select_sql(
@@ -1255,19 +1251,19 @@ def __load_song_metadata(song_id: str, connection: sqlite3.Connection | None = N
         return None
     if len(rows) > 1:
         raise PersistenceException(f"Multiple {TableName.SONG_METADATA_V1.value} records for [{song_id}]")
-    row = rows[0]
+    row: Any = rows[0]
     result: SongMetadata = __song_metadata_by_row(row=row)
     return result
 
 
-def __load_album_metadata(album_id: str, connection: sqlite3.Connection | None = None) -> AlbumMetadata:
-    res: dict[str, AlbumMetadata] = __load_album_metadata_list(album_id_list=[album_id], connection=connection)
+def __load_album_metadata(album_id: str, connection: sqlite3.Connection | None = None) -> AlbumMetadata | None:
+    res: dict[str, AlbumMetadata] = __load_album_metadata_dict(album_id_list=[album_id], connection=connection)
     if res and len(res) > 1:
         raise PersistenceException(f"__load_album_metadata only one record is expected for [{album_id}]")
     return res[album_id] if res and album_id in res else None
 
 
-def __load_album_metadata_list(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, AlbumMetadata]:
+def __load_album_metadata_dict(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, AlbumMetadata]:
     if len(album_id_list if album_id_list else []) == 0:
         # just return an empty dict
         return {}
@@ -1282,7 +1278,7 @@ def __load_album_metadata_list(album_id_list: list[str], connection: sqlite3.Con
     WHERE
         {AlbumMetadataModel.ALBUM_ID.column_name.value} IN ({qmarks})
     """
-    # msgproc.log(f"__load_album_metadata_list query [{q}] with parameters [{t}]")
+    # msgproc.log(f"__load_album_metadata_dict query [{q}] with parameters [{t}]")
     rows: list[Any] = __get_sqlite3_selector(the_connection)(
         sql=q,
         parameters=t)
@@ -1295,25 +1291,66 @@ def __load_album_metadata_list(album_id_list: list[str], connection: sqlite3.Con
     return res
 
 
-def __load_artist_metadata(artist_id: str, connection: sqlite3.Connection) -> ArtistMetadata:
+def load_album_song_metadata_list(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, list[SongMetadata]]:
+    if len(album_id_list if album_id_list else []) == 0:
+        # just return an empty dict
+        return {}
     the_connection: sqlite3.Connection = get_working_connection(connection)
-    t = (artist_id,)
-    q: str = sqlhelper.create_simple_select_sql(
-        table_name=TableName.ARTIST_METADATA_V1.value,
-        select_column_list=[m.column_name.value for m in ArtistMetadataModel],
-        where_column_list=[ArtistMetadataModel.ARTIST_ID.column_name.value])
+    t = tuple(album_id_list)
+    qmarks: str = __create_qmark_list(len(album_id_list))
+    q: str = f"""
+    SELECT
+        {', '.join([m.column_name.value for m in SongMetadataModel])}
+    FROM
+        {TableName.SONG_METADATA_V1.value}
+    WHERE
+        {SongMetadataModel.SONG_ALBUM_ID.column_name.value} IN ({qmarks})
+    ORDER BY
+        {SongMetadataModel.SONG_DISC_NUMBER.column_name.value}, {SongMetadataModel.SONG_TRACK.column_name.value}
+    """
+    # msgproc.log(f"__load_album_song_metadata_list query [{q}] with parameters [{t}]")
     rows: list[Any] = __get_sqlite3_selector(the_connection)(
         sql=q,
         parameters=t)
     if connection is None:
         the_connection.close()
-    if not rows:
-        return None
-    if len(rows) > 1:
-        raise PersistenceException(f"Multiple {TableName.ARTIST_METADATA_V1.value} records for [{artist_id}]")
-    row = rows[0]
-    result: ArtistMetadata = __artist_metadata_by_row(row=row)
+    res: dict[str, list[SongMetadata]] = defaultdict(list)
+    for row in (rows if rows else []):
+        curr: SongMetadata = __song_metadata_by_row(row=row)
+        res[curr.album_id].append(curr)
+    return res
+
+
+def __load_artist_metadata_dict(
+        artist_id_list: list[str],
+        connection: sqlite3.Connection | None) -> dict[str, ArtistMetadata]:
+    if artist_id_list is None or len(artist_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(artist_id_list)
+    select_column_list: list[str] =[m.column_name.value for m in ArtistMetadataModel]
+    qmarks: str = __create_qmark_list(num_qmark=len(artist_id_list))
+    q: str = f"""
+        SELECT {', '.join(select_column_list)}
+        FROM {TableName.ARTIST_METADATA_V1.value}
+        WHERE {ArtistMetadataModel.ARTIST_ID.column_name.value} IN ({qmarks})
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, ArtistMetadata] = {}
+    for row in rows if rows else []:
+        curr: ArtistMetadata = __artist_metadata_by_row(row=row)
+        result[curr.artist_id] = curr
     return result
+
+
+def __load_artist_metadata(artist_id: str, connection: sqlite3.Connection | None) -> ArtistMetadata | None:
+    artist_dict: dict[str, ArtistMetadata] = __load_artist_metadata_dict(artist_id_list=[artist_id], connection=connection)
+    md: ArtistMetadata | None = artist_dict.get(artist_id)
+    return md
 
 
 def __load_artist_roles(artist_id: str, connection: sqlite3.Connection | None = None) -> list[ArtistRole]:
@@ -1387,8 +1424,7 @@ def delete_album_metadata(
 
 
 class InMode(Enum):
-
-    IN = 1,
+    IN = 1
     NOT_IN = 2
 
 
@@ -1674,6 +1710,10 @@ def save_album_properties(
         p: str
         # avoid duplications.
         for p in set(v):
+            # skip None
+            # skip empty strings
+            if p is None or (isinstance(p, str) and len(p) == 0):
+                continue
             res += __execute_update(
                 sql=ins_sql,
                 data=(album_id, k, p),
@@ -1717,9 +1757,9 @@ def __save_song_metadata(
         connection: sqlite3.Connection | None = None,
         do_commit: bool = True) -> tuple[SongMetadata, SaveMode]:
     the_connection: sqlite3.Connection = connection if connection is not None else __get_connection()
-    existing_metadata: SongMetadata = (get_song_metadata(song_id=song_metadata.song_id, connection=the_connection)
-                                       if not force_insert
-                                       else None)
+    existing_metadata: SongMetadata | None = (_get_song_metadata_by_song_id(song_id=song_metadata.song_id, connection=the_connection)
+                                              if not force_insert
+                                              else None)
     if existing_metadata:
         # update
         updated_metadata: SongMetadata = metadata_converter.update_song_metadata(
@@ -1746,8 +1786,8 @@ def __save_song_metadata(
         return (updated_metadata, SaveMode.UPDATED)
     else:
         # set timestamps
-        song_metadata.set_value(AlbumMetadataModel.CREATED_TIMESTAMP, datetime_util.now())
-        song_metadata.set_value(AlbumMetadataModel.UPDATED_TIMESTAMP, datetime_util.now())
+        song_metadata.set_value(SongMetadataModel.CREATED_TIMESTAMP, datetime_util.now())
+        song_metadata.set_value(SongMetadataModel.UPDATED_TIMESTAMP, datetime_util.now())
         # insert
         ins_res: int = __insert_song_metadata(
             song_metadata=song_metadata,
@@ -1943,7 +1983,7 @@ def save_song_contributor(
         album_id: str,
         song_artist_id: str,
         artist_role: str,
-        artist_sub_role: str,
+        artist_sub_role: str | None,
         connection: sqlite3.Connection | None = None,
         do_commit: bool = True) -> int:
     the_connection: sqlite3.Connection = connection if connection is not None else __get_connection()
@@ -2089,9 +2129,9 @@ def __save_album_metadata(
         connection: sqlite3.Connection | None = None,
         do_commit: bool = True) -> tuple[AlbumMetadata, SaveMode]:
     the_connection: sqlite3.Connection = connection if connection is not None else __get_connection()
-    existing_metadata: AlbumMetadata = (get_album_metadata(album_id=album_metadata.album_id, connection=the_connection)
-                                        if not force_insert
-                                        else None)
+    existing_metadata: AlbumMetadata | None = (get_album_metadata(album_id=album_metadata.album_id, connection=the_connection)
+                                               if not force_insert
+                                               else None)
     if existing_metadata:
         # update
         updated_metadata: AlbumMetadata = metadata_converter.update_album_metadata(
@@ -2170,7 +2210,7 @@ def prune_metadata(
 
 def prune_artist_metadata(
         update_timestamp: datetime.datetime,
-        connection: sqlite3.Connection | None = None,
+        connection: sqlite3.Connection,
         do_commit: bool = True) -> int:
     return prune_metadata(
         table_name=TableName.ARTIST_METADATA_V1,
@@ -2181,7 +2221,7 @@ def prune_artist_metadata(
 
 def prune_album_metadata(
         update_timestamp: datetime.datetime,
-        connection: sqlite3.Connection | None = None,
+        connection: sqlite3.Connection,
         do_commit: bool = True) -> int:
     return prune_metadata(
         table_name=TableName.ALBUM_METADATA_V1,
@@ -2192,7 +2232,7 @@ def prune_album_metadata(
 
 def prune_song_metadata(
         update_timestamp: datetime.datetime,
-        connection: sqlite3.Connection | None = None,
+        connection: sqlite3.Connection,
         do_commit: bool = True) -> int:
     return prune_metadata(
         table_name=TableName.SONG_METADATA_V1,
@@ -2210,7 +2250,7 @@ def __save_artist_metadata(
         msgproc.log(f"save_artist_metadata for artist_id: {artist_metadata.artist_id} "
                     f"name [{artist_metadata.artist_name}] "
                     f"musicbrainz_id [{artist_metadata.artist_musicbrainz_id}]")
-    existing_metadata: ArtistMetadata = get_artist_metadata(
+    existing_metadata: ArtistMetadata | None = get_artist_metadata(
         artist_id=artist_metadata.artist_id,
         connection=the_connection)
     if existing_metadata:
@@ -2333,12 +2373,12 @@ def update_artist_roles(
         insert_sql: str = sqlhelper.create_simple_insert_sql(
             table_name=TableName.ARTIST_ROLE_V1.value,
             column_list=[ColumnName.ARTIST_ID.value, ColumnName.ARTIST_ROLE.value])
-        i: str
-        for i in to_add:
+        a: str
+        for a in to_add:
             op_counter += 1
             __execute_update(
                 sql=insert_sql,
-                data=(artist_id, i),
+                data=(artist_id, a),
                 connection=the_connection,
                 do_commit=bool(do_commit and op_counter == total_op))
     # delete removed
@@ -2348,13 +2388,13 @@ def update_artist_roles(
             where_column_list=[
                 ColumnName.ARTIST_ID.value,
                 ColumnName.ARTIST_ROLE.value])
-        i: str
-        for i in to_delete:
+        d: str
+        for d in to_delete:
             # msgproc.log(f"update_artist_roles deleting [{artist_id}] [{i}]")
             op_counter += 1
             __execute_update(
                 sql=delete_sql,
-                data=(artist_id, i),
+                data=(artist_id, d),
                 connection=the_connection,
                 do_commit=bool(do_commit and op_counter == total_op))
     if connection is None:
@@ -2492,10 +2532,10 @@ def __insert_list(
     curr: ArtistFromAlbum
     for curr in data_list:
         # insert
-        data_list: list[Any] = column_extractor(curr)
+        v_list: list[Any] = column_extractor(curr)
         ins_count += __execute_update(
             sql=insert_sql,
-            data=tuple(data_list),
+            data=tuple(v_list),
             connection=the_connection,
             do_commit=False)
     if connection is None:
@@ -2602,14 +2642,14 @@ def update_album_release_types(
 def update_album_multivalue_table(
         album_id: str,
         values: list[Any],
-        delete_f: Callable[[str, sqlite3.Connection, bool], None],
-        insert_f: Callable[[str, list[Any], sqlite3.Connection, bool], None],
+        delete_f: Callable[[str, sqlite3.Connection, bool], int],
+        insert_f: Callable[[str, list[Any], sqlite3.Connection, bool], int],
         connection: sqlite3.Connection | None = None,
         do_commit: bool = True,
         context: str | None = None) -> int:
     the_connection: sqlite3.Connection = get_working_connection(connection)
     try:
-        delete_f(album_id, connection, False)
+        delete_f(album_id, the_connection, False)
     except Exception as ex:
         msgproc.log(f"update_album_multivalue_table cannot delete album_id [{album_id}] "
                     f"context [{context}] "
@@ -2619,7 +2659,7 @@ def update_album_multivalue_table(
     ins_count: int = 0
     if values and len(values) > 0:
         try:
-            ins_count += insert_f(album_id, values, connection, False)
+            ins_count += insert_f(album_id, values, the_connection, False)
         except Exception as ex:
             msgproc.log(f"update_album_multivalue_table cannot update album_id [{album_id}] "
                         f"context [{context}] "
@@ -2658,21 +2698,6 @@ def purge_unknown_album_properties(
     if connection is None:
         the_connection.close()
     return del_count
-
-
-def __on_meta(x: AlbumPropertyMetadata, res: list[AlbumPropertyMetadata]):
-    res.append(x)
-
-
-def get_album_property_dataset(
-        property_key_list: list[str],
-        connection: sqlite3.Connection | None = None) -> list[AlbumPropertyMetadata]:
-    res: list[AlbumPropertyMetadata] = []
-    load_album_property_dataset(
-        property_key_list=property_key_list,
-        on_meta=res.append,
-        connection=connection)
-    return res
 
 
 def __create_album_property_intersect() -> str:
@@ -2718,9 +2743,12 @@ def get_album_property_matching_count(
     the_connection: sqlite3.Connection = get_working_connection(connection)
     rows: list[Any] = __get_sqlite3_selector(connection=the_connection)(sql=sql, parameters=tuple(values))
     # there must be a row
-    res: int = None
+    res: int
     if rows and len(rows) == 1:
         res = rows[0][0]
+    else:
+        # weird, unexpected
+        raise PersistenceException("get_album_property_matching_count should always return a result")
     if connection is None:
         the_connection.close()
     return res
@@ -2728,7 +2756,7 @@ def get_album_property_matching_count(
 
 def get_one_random_album_property_matching(
         condition_list: list[AlbumPropertyKeyValue],
-        connection: sqlite3.Connection | None = None) -> str:
+        connection: sqlite3.Connection | None = None) -> str | None:
     values: list[str] = []
     intersections: str = ""
     curr_condition: AlbumPropertyKeyValue
@@ -2758,7 +2786,7 @@ def get_one_random_album_property_matching(
     the_connection: sqlite3.Connection = get_working_connection(connection)
     rows: list[Any] = __get_sqlite3_selector(connection=the_connection)(sql=sql, parameters=tuple(values))
     # there must be a row
-    res: str = None
+    res: str | None = None
     if rows and len(rows) == 1:
         res = rows[0][0]
     if connection is None:
@@ -2801,83 +2829,222 @@ def get_album_property_matching(
     return res
 
 
-def get_album_property_key_occurence_list(
-        condition_list: list[AlbumPropertyKeyValue],
-        connection: sqlite3.Connection | None = None) -> list[AlbumPropertyKeyOccurrence]:
+def __get_representative_album_id_by_offset(
+        property_key: str,
+        row_count: int,
+        condition_list: list[AlbumPropertyKeyValue] | None = None,
+        connection: sqlite3.Connection | None = None) -> str | None:
+    # Pick a representative album for a property key with an indexed offset
+    # lookup. This avoids the global ROW_NUMBER() ... ORDER BY RANDOM() sort that
+    # used to be needed only to keep the cover art different for each key.
+    # The offset is bounded by the row count already computed by the main
+    # occurrence query, so no extra COUNT(*) query is needed here.
+    # When condition_list is set, the album is chosen from the same filtered
+    # universe as the main occurrence query.
+    if row_count <= 0:
+        return None
     values: list[str] = []
-    # Track which keys are currently active in the filter
-    active_keys = [c.key for c in condition_list] if condition_list else []
     intersections: str = ""
-    base_select = f"SELECT DISTINCT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} FROM {TableName.ALBUM_PROPERTY_V1.value}"
+    curr_condition: AlbumPropertyKeyValue
     for curr_condition in condition_list if condition_list else []:
         if curr_condition.value:
-            intersections += f"\nINTERSECT SELECT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} FROM {TableName.ALBUM_PROPERTY_V1.value} WHERE {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} = ? AND {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value} = ?"
+            intersections += "\n" + __create_album_property_intersect()
             values.extend([curr_condition.key, curr_condition.value])
         else:
-            intersections += f"\nEXCEPT SELECT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} FROM {TableName.ALBUM_PROPERTY_V1.value} WHERE {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} = ?"
+            intersections += "\n" + __create_album_property_except()
             values.append(curr_condition.key)
-    # We add the active_keys to the parameters for the HAVING clause check
-    sql_active_keys_placeholder = ','.join(['?'] * len(active_keys)) if active_keys else "''"
-    final_values = tuple(values + active_keys)
-    sql: str = f"""
-        WITH FilteredUniverse AS (
-            {base_select}
-            {intersections}
-        ),
-        UniverseStats AS (
-            SELECT COUNT(*) as total_count FROM FilteredUniverse
-        ),
-        RankedMetadata AS (
-            SELECT
-                apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} as p_key,
-                apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value} as p_value,
-                apv.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value} as p_id,
-                ROW_NUMBER() OVER (
-                    PARTITION BY apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value}
-                    ORDER BY RANDOM()
-                ) as random_rank,
-                COUNT(*) OVER(
-                    PARTITION BY apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value},
-                                 apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}
-                ) as val_freq
-            FROM
-                {TableName.ALBUM_PROPERTY_V1.value} apv
-            JOIN
-                FilteredUniverse fu ON apv.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value} = fu.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value}
-        )
-        SELECT
-            p_key,
-            COUNT(DISTINCT p_value) AS unique_value_count,
-            CASE
-                WHEN COUNT(DISTINCT p_id) < (SELECT total_count FROM UniverseStats) THEN 1
-                ELSE 0
-            END AS is_missing_for_some,
-            MAX(CASE WHEN random_rank = 1 THEN p_id END) AS representative_album_id
-        FROM RankedMetadata
-        GROUP BY p_key
-        HAVING
-            -- 1. Basics: Not a single-value constant
-            (unique_value_count > 1 OR is_missing_for_some = 1)
-            -- 2. Basics: Not a unique ID
-            AND unique_value_count < (SELECT total_count FROM UniverseStats)
-            -- 3. THE REFINED FIX:
-            -- Hide if redundant (max_freq == total), UNLESS the key is already active in the filter.
-            AND (
-                MAX(val_freq) < (SELECT total_count FROM UniverseStats)
-                OR p_key IN ({sql_active_keys_placeholder})
+    album_id_column: str = AlbumPropertyMetaModel.ALBUM_ID.column_name.value
+    property_key_column: str = AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value
+    table_name: str = TableName.ALBUM_PROPERTY_V1.value
+    if not intersections:
+        pick_sql: str = (f"SELECT {album_id_column} FROM {table_name} "
+                         f"WHERE {property_key_column} = ? "
+                         f"LIMIT 1 OFFSET ?")
+        condition_values: tuple[Any, ...] = ()
+    else:
+        filtered_universe: str = (f"WITH FilteredUniverse AS ("
+                                  f"SELECT DISTINCT {album_id_column} FROM {table_name} "
+                                  f"{intersections}) ")
+        pick_sql = (f"{filtered_universe}"
+                    f"SELECT apv.{album_id_column} FROM {table_name} apv "
+                    f"JOIN FilteredUniverse fu ON apv.{album_id_column} = fu.{album_id_column} "
+                    f"WHERE apv.{property_key_column} = ? "
+                    f"LIMIT 1 OFFSET ?")
+        condition_values = tuple(values)
+    offset: int = secrets.randbelow(row_count)
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    try:
+        selector = __get_sqlite3_selector(connection=the_connection)
+        rows: list[Any] = selector(
+            sql=pick_sql,
+            parameters=condition_values + (property_key, offset))
+        return rows[0][0] if rows else None
+    finally:
+        if connection is None:
+            the_connection.close()
+
+
+def get_album_property_key_occurence_list(
+        condition_list: list[AlbumPropertyKeyValue],
+        property_key_list: list[str] | None = None,
+        connection: sqlite3.Connection | None = None) -> list[AlbumPropertyKeyOccurrence]:
+    # Restrict the keys to consider, when the caller only needs a subset (e.g. the
+    # enabled album property keys). None means "all keys"; an empty list means no
+    # key at all (nothing to return).
+    if property_key_list is not None and len(property_key_list) == 0:
+        return []
+    key_values: list[str] = list(property_key_list) if property_key_list is not None else []
+    # NOTE: this only ever restricts the per-key aggregations, never the universe
+    # count, so is_missing_for_some keeps comparing against the whole universe.
+    key_filter: str = ("" if property_key_list is None
+                       else (f"WHERE {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} "
+                             f"IN ({__create_qmark_list(len(property_key_list))})"))
+    values: list[str] = []
+    if not condition_list:
+        # No active filter: "FilteredUniverse" would be SELECT DISTINCT album_id
+        # FROM album_property_v1, i.e. by construction every album present in the
+        # table, so joining against it is a tautology that only costs a
+        # materialization pass plus an automatic index. Aggregate directly.
+        sql: str = f"""
+            WITH UniverseStats AS (
+                SELECT COUNT(DISTINCT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value}) AS total_count
+                FROM {TableName.ALBUM_PROPERTY_V1.value}
+            ),
+            KeyStats AS (
+                SELECT
+                    {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} AS p_key,
+                    COUNT(DISTINCT {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}) AS unique_value_count,
+                    COUNT(DISTINCT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value}) AS album_count,
+                    COUNT(*) AS row_count,
+                    MIN({AlbumPropertyMetaModel.ALBUM_ID.column_name.value}) AS representative_album_id
+                FROM {TableName.ALBUM_PROPERTY_V1.value}
+                {key_filter}
+                GROUP BY {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value}
+            ),
+            KeyValueStats AS (
+                SELECT p_key, MIN(val_freq) AS min_val_freq
+                FROM (
+                    SELECT
+                        {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} AS p_key,
+                        COUNT(*) AS val_freq
+                    FROM {TableName.ALBUM_PROPERTY_V1.value}
+                    {key_filter}
+                    GROUP BY
+                        {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value},
+                        {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}
+                )
+                GROUP BY p_key
             )
-        ORDER BY p_key;
-    """
+            SELECT
+                k.p_key,
+                k.unique_value_count,
+                CASE
+                    WHEN k.album_count < (SELECT total_count FROM UniverseStats) THEN 1
+                    ELSE 0
+                END AS is_missing_for_some,
+                k.representative_album_id,
+                k.row_count
+            FROM KeyStats k
+            JOIN KeyValueStats kv ON kv.p_key = k.p_key
+            WHERE
+                (k.unique_value_count > 1 OR k.album_count < (SELECT total_count FROM UniverseStats))
+                AND kv.min_val_freq < (SELECT total_count FROM UniverseStats)
+            ORDER BY k.p_key;
+        """
+    else:
+        # Active filter: first restrict the universe with INTERSECT/EXCEPT.
+        intersections: str = ""
+        curr_condition: AlbumPropertyKeyValue
+        for curr_condition in condition_list:
+            if curr_condition.value:
+                # positive
+                intersections += (f"\nINTERSECT SELECT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} "
+                                  f"FROM {TableName.ALBUM_PROPERTY_V1.value} "
+                                  f"WHERE {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} = ? AND "
+                                  f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value} = ?")
+                values.extend([curr_condition.key, curr_condition.value])
+            else:
+                # negative
+                intersections += (f"\nEXCEPT SELECT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} "
+                                  f"FROM {TableName.ALBUM_PROPERTY_V1.value} "
+                                  f"WHERE {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} = ?")
+                values.append(curr_condition.key)
+        # val_freq is computed with a single window pass over the filtered rows.
+        # The representative album is picked deterministically (MIN) instead of
+        # with a ROW_NUMBER() ... ORDER BY RANDOM() window, which forced a full
+        # random sort of every row just to keep one album per key.
+        sql = f"""
+            WITH FilteredUniverse AS (
+                SELECT DISTINCT {AlbumPropertyMetaModel.ALBUM_ID.column_name.value}
+                FROM {TableName.ALBUM_PROPERTY_V1.value}
+                {intersections}
+            ),
+            UniverseStats AS (
+                SELECT COUNT(*) as total_count FROM FilteredUniverse
+            ),
+            RankedMetadata AS (
+                SELECT
+                    apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} as p_key,
+                    apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value} as p_value,
+                    apv.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value} as p_id,
+                    COUNT(*) OVER(
+                        PARTITION BY apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value},
+                                     apv.{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}
+                    ) as val_freq
+                FROM
+                    {TableName.ALBUM_PROPERTY_V1.value} apv
+                JOIN
+                    FilteredUniverse fu ON apv.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value} = fu.{AlbumPropertyMetaModel.ALBUM_ID.column_name.value}
+                {key_filter}
+            )
+            SELECT
+                p_key,
+                COUNT(DISTINCT p_value) AS unique_value_count,
+                CASE
+                    WHEN COUNT(DISTINCT p_id) < (SELECT total_count FROM UniverseStats) THEN 1
+                    ELSE 0
+                END AS is_missing_for_some,
+                MIN(p_id) AS representative_album_id,
+                COUNT(*) AS row_count
+            FROM RankedMetadata
+            GROUP BY p_key
+            HAVING
+                -- 1. Basics: Not a single-value constant
+                (unique_value_count > 1 OR is_missing_for_some = 1)
+                -- 2. Basics: Not a unique ID
+                --AND unique_value_count < (SELECT total_count FROM UniverseStats)
+                AND MAX(val_freq) >= 1
+                -- 3. Hide only if ALL values span the entire result set (min_freq == total)
+                AND MIN(val_freq) < (SELECT total_count FROM UniverseStats)
+            ORDER BY p_key;
+        """
+    # key_filter appears twice in the unfiltered query (KeyStats and the
+    # KeyValueStats sub-query) and once in the filtered one.
+    final_values: tuple[str, ...] = (tuple(key_values + key_values) if not condition_list
+                                     else tuple(values + key_values))
     the_connection: sqlite3.Connection = get_working_connection(connection)
     try:
         rows = __get_sqlite3_selector(connection=the_connection)(sql=sql, parameters=tuple(final_values))
         res: list[AlbumPropertyKeyOccurrence] = []
+        row_counts: dict[str, int] = {}
         for row in rows if rows else []:
             res.append(AlbumPropertyKeyOccurrence(
                 property_key=row[0],
                 property_value_count=row[1],
                 is_missing_for_some=row[2],
                 representative_album_id=row[3]))
+            row_counts[row[0]] = row[4]
+        # MIN(album_id) returns the same first album for every key, so all keys
+        # would show the same cover art. Replace it with a per-key offset lookup,
+        # which is much cheaper than sorting every row with ORDER BY RANDOM().
+        for idx, curr_occ in enumerate(res):
+            representative_album_id: str | None = __get_representative_album_id_by_offset(
+                property_key=curr_occ.property_key,
+                row_count=row_counts.get(curr_occ.property_key, 0),
+                condition_list=condition_list,
+                connection=the_connection)
+            if representative_album_id is not None:
+                res[idx] = curr_occ._replace(representative_album_id=representative_album_id)
         return res
     finally:
         # Use a finally block to ensure closure if we opened it locally
@@ -2963,47 +3130,6 @@ def get_album_property_value_occurence_list(
     return res
 
 
-def load_album_property_dataset(
-        property_key_list: list[str],
-        on_meta: Callable[[AlbumPropertyMetadata], None],
-        connection: sqlite3.Connection | None = None) -> int:
-    if (len(property_key_list) if property_key_list else 0) == 0:
-        raise PersistenceException("get_album_property_dataset requires a list of property keys")
-    qmarks: str = __create_qmark_list(len(property_key_list))
-    sql: str = f"""
-        SELECT
-            {AlbumPropertyMetaModel.ALBUM_ID.column_name.value},
-            {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value},
-            {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value},
-            {AlbumPropertyMetaModel.CREATED_TIMESTAMP.column_name.value},
-            {AlbumPropertyMetaModel.UPDATED_TIMESTAMP.column_name.value}
-        FROM
-            {TableName.ALBUM_PROPERTY_V1.value}
-        WHERE
-            {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} IN ({qmarks})
-    """
-    the_connection: sqlite3.Connection = get_working_connection(connection)
-    rows: list[Any] = __get_sqlite3_selector(connection=the_connection)(sql=sql, parameters=tuple(property_key_list))
-    cnt: int = 0
-    for row in rows if rows else []:
-        album_id: str = row[0]
-        key: str = row[1]
-        value: str = row[2]
-        created: datetime.datetime = row[3]
-        updated: datetime.datetime = row[4]
-        curr: AlbumPropertyMetadata = AlbumPropertyMetadata(
-            album_id=album_id,
-            key=key,
-            value=value,
-            created=created,
-            updated=updated)
-        on_meta(curr)
-        cnt += 1
-    if connection is None:
-        the_connection.close()
-    return cnt
-
-
 def get_duplicate_albums(
         offset: int,
         limit: int,
@@ -3013,23 +3139,23 @@ def get_duplicate_albums(
         "COUNT(*) AS occurrence_count",
         f"MAX({AlbumMetadataModel.ALBUM_COVER_ART.column_name.value}) AS album_cover_art",
         f"{AlbumMetadataModel.ALBUM_ARTIST.column_name.value} AS album_artist",
-        f"{AlbumMetadataModel.ALBUM_NAME.column_name.value} AS album_title"]
+        f"{AlbumMetadataModel.ALBUM_NAME.column_name.value} AS album_name"]
     where_conditions: list[str] = [
         "album_artist IS NOT NULL",
-        "album_title IS NOT NULL"]
+        "album_name IS NOT NULL"]
     group_by_columns: list[str] = [
         "album_artist",
         "album_name"]
     order_by_columns: list[str] = [
         "occurrence_count DESC",
         "album_artist",
-        "album_title"]
+        "album_name"]
     if use_version:
         column_list.append(f"COALESCE(NULLIF(TRIM({AlbumMetadataModel.ALBUM_VERSION.column_name.value}), ''), 'None') AS album_version")
         where_conditions.append("album_version IS NOT NULL")
         group_by_columns.append("album_version")
         order_by_columns.append("album_version")
-    parameters: tuple[str] = (limit, offset)
+    parameters: tuple[int, int] = (limit, offset)
     sql: str = f"""
         SELECT
             {', '.join(column_list)}
@@ -3055,8 +3181,61 @@ def get_duplicate_albums(
             occurrence_count=row[0],
             album_cover_art=row[1],
             album_artist=row[2],
-            album_title=row[3],
+            album_name=row[3],
             album_version=row[4] if use_version else None))
+    if connection is None:
+        the_connection.close()
+    return duplicate_albums
+
+
+def get_other_albums_by_name(
+        artist_id: str,
+        album_name: str,
+        other_than_album_id: str,
+        connection: sqlite3.Connection | None = None) -> list[DuplicateAlbumOccurrence]:
+    param_list: list[str] = [artist_id, album_name, other_than_album_id]
+    where_conditions: list[str] = [
+        f"{AlbumMetadataModel.ALBUM_ARTIST_ID.column_name.value} = ?",
+        f"UPPER({AlbumMetadataModel.ALBUM_NAME.column_name.value}) = UPPER(?)",
+        f"{AlbumMetadataModel.ALBUM_ID.column_name.value} != ?"]
+    parameters: tuple = tuple(param_list)
+    sql: str = f"""
+        SELECT
+            {AlbumMetadataModel.ALBUM_ID.column_name.value},
+            {AlbumMetadataModel.ALBUM_ARTIST.column_name.value},
+            {AlbumMetadataModel.ALBUM_DISPLAY_ARTIST.column_name.value},
+            {AlbumMetadataModel.ALBUM_NAME.column_name.value},
+            {AlbumMetadataModel.ALBUM_VERSION.column_name.value},
+            {AlbumMetadataModel.ALBUM_COVER_ART.column_name.value},
+            {AlbumMetadataModel.ALBUM_LOSSLESS_STATUS.column_name.value},
+            {AlbumMetadataModel.QUALITY_BADGE.column_name.value},
+            {AlbumMetadataModel.ALBUM_RELEASE_DATE_YEAR.column_name.value},
+            {AlbumMetadataModel.ALBUM_RELEASE_DATE_MONTH.column_name.value},
+            {AlbumMetadataModel.ALBUM_RELEASE_DATE_DAY.column_name.value}
+        FROM
+            {TableName.ALBUM_METADATA_V1.value}
+        WHERE
+            {" AND ".join(where_conditions)}
+        ORDER BY
+            {AlbumMetadataModel.ALBUM_ID.column_name.value}
+    """
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    rows: list[Any] = __get_sqlite3_selector(connection=the_connection)(sql=sql, parameters=parameters)
+    duplicate_albums: list[DuplicateAlbumOccurrence] = []
+    for row in rows if rows else []:
+        # msgproc.log(f"get_duplicate_album_occurrences row [{row}]")
+        duplicate_albums.append(DuplicateAlbumOccurrence(
+            album_id=row[0],
+            album_artist=row[1],
+            album_display_artist=row[2],
+            album_name=row[3],
+            album_version=row[4],
+            album_cover_art=row[5],
+            lossless_status=row[6],
+            quality_badge=row[7],
+            album_release_date_year=row[8],
+            album_release_date_month=row[9],
+            album_release_date_day=row[10]))
     if connection is None:
         the_connection.close()
     return duplicate_albums
@@ -3064,21 +3243,22 @@ def get_duplicate_albums(
 
 def get_duplicate_album_occurrences(
         album_artist: str,
-        album_title: str,
+        album_name: str,
         album_version: str | None = None,
         connection: sqlite3.Connection | None = None) -> list[DuplicateAlbumOccurrence]:
-    param_list: list[str] = [album_artist, album_title]
+    param_list: list[str] = [album_artist, album_name]
     where_conditions: list[str] = [
         f"{AlbumMetadataModel.ALBUM_ARTIST.column_name.value} = ?",
         f"{AlbumMetadataModel.ALBUM_NAME.column_name.value} = ?"]
     if album_version is not None:
         param_list.append(album_version)
         where_conditions.append(f"{AlbumMetadataModel.ALBUM_VERSION.column_name.value} = ?")
-    parameters: tuple[str] = tuple(param_list)
+    parameters: tuple = tuple(param_list)
     sql: str = f"""
         SELECT
             {AlbumMetadataModel.ALBUM_ID.column_name.value},
             {AlbumMetadataModel.ALBUM_ARTIST.column_name.value},
+            {AlbumMetadataModel.ALBUM_DISPLAY_ARTIST.column_name.value},
             {AlbumMetadataModel.ALBUM_NAME.column_name.value},
             {AlbumMetadataModel.ALBUM_VERSION.column_name.value},
             {AlbumMetadataModel.ALBUM_COVER_ART.column_name.value},
@@ -3103,14 +3283,15 @@ def get_duplicate_album_occurrences(
         duplicate_albums.append(DuplicateAlbumOccurrence(
             album_id=row[0],
             album_artist=row[1],
-            album_title=row[2],
-            album_version=row[3],
-            album_cover_art=row[4],
-            lossless_status=row[5],
-            quality_badge=row[6],
-            album_release_date_year=row[7],
-            album_release_date_month=row[8],
-            album_release_date_day=row[9]))
+            album_display_artist=row[2],
+            album_name=row[3],
+            album_version=row[4],
+            album_cover_art=row[5],
+            lossless_status=row[6],
+            quality_badge=row[7],
+            album_release_date_year=row[8],
+            album_release_date_month=row[9],
+            album_release_date_day=row[10]))
     if connection is None:
         the_connection.close()
     return duplicate_albums
@@ -3128,7 +3309,7 @@ def get_album_property_values(
         FROM
             {TableName.ALBUM_PROPERTY_V1.value}
     """
-    sql_intermediate: str = None
+    sql_intermediate: str
     if condition_list and len(condition_list) > 0:
         where_condition: str = (f"({AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value} = ? AND "
                                 f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value} = ?)")
@@ -3157,7 +3338,7 @@ def get_album_property_values(
             {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}
     """
     sql: str = sql_initial + sql_intermediate + sql_final
-    parameters: list[str] = []
+    parameters: list[str | None] = []
     curr: AlbumPropertyKeyValue
     for curr in condition_list if condition_list else []:
         parameters.extend([curr.key, curr.value])
@@ -3280,6 +3461,16 @@ def __do_create_table(table_name: str, sql: str):
     msgproc.log(f"Prepared table {table_name}.")
 
 
+def __do_drop_index(index_name: str):
+    msgproc.log(f"Dropping index {index_name} ...")
+    connection: sqlite3.Connection = __get_connection()
+    cursor_obj = connection.cursor()
+    cursor_obj.execute(f"DROP INDEX IF EXISTS {index_name}")
+    cursor_obj.close()
+    connection.close()
+    msgproc.log(f"Dropped index {index_name}.")
+
+
 def __get_db_filename() -> str:
     return f"{constants.PluginConstant.PLUGIN_NAME.value}.db"
 
@@ -3289,17 +3480,25 @@ def __get_db_full_path() -> str:
         upmplgutils.getcachedir(constants.PluginConstant.PLUGIN_NAME.value),
         __get_db_filename())
 
+# try to read timeout once
+# as db connection is created continuously
+_database_timeout_seconds: int = config.get_config_param_as_int(constants.ConfigParam.DATABASE_TIMEOUT)
+_database_busy_timeout_seconds: int = config.get_config_param_as_int(constants.ConfigParam.DATABASE_BUSY_TIMEOUT)
 
-def __get_connection(timeout_seconds: float = 5.0) -> sqlite3.Connection | None:
+
+def __get_connection(timeout_seconds: float = 5.0) -> sqlite3.Connection:
     try:
         sqlite3.register_converter("TIMESTAMP", __adapt_flexible_timestamp)
-        # Use the timeout parameter (default is 5.0 seconds)
+        # Use the configurable timeout parameter
         connection = sqlite3.connect(
             __get_db_full_path(),
-            timeout=timeout_seconds,
+            timeout=float(_database_timeout_seconds),
             detect_types=sqlite3.PARSE_DECLTYPES | sqlite3.PARSE_COLNAMES
         )
         connection.execute("PRAGMA foreign_keys = ON;")
+        connection.execute("PRAGMA journal_mode=WAL;")
+        # apply busy timeout here as well
+        connection.execute(f"PRAGMA busy_timeout = {_database_busy_timeout_seconds * 1_000};")
         connection.create_function("simplify", 1, simplify)
         return connection
     except sqlite3.OperationalError as e:
@@ -3321,7 +3520,7 @@ def __prepare_table_db_version():
     connection.close()
 
 
-def get_db_version() -> str:
+def get_db_version() -> str | None:
     connection: sqlite3.Connection = __get_connection()
     cursor = connection.cursor()
     cursor.execute(sqlhelper.create_simple_select_sql(
@@ -3336,11 +3535,12 @@ def get_db_version() -> str:
 
 
 def __store_db_version(version: str):
-    db_version: str = get_db_version()
+    db_version: str | None = get_db_version()
+    connection: sqlite3.Connection
     if not db_version:
         msgproc.log(f"Setting db version to [{version}] ...")
         insert_tuple = (version,)
-        connection: sqlite3.Connection = __get_connection()
+        connection = __get_connection()
         cursor = connection.cursor()
         insert_sql: str = sqlhelper.create_simple_insert_sql(
             table_name=TableName.DB_VERSION.value,
@@ -3352,7 +3552,7 @@ def __store_db_version(version: str):
     else:
         msgproc.log(f"Updating db version to [{version}] from [{db_version}] ...")
         update_tuple = (version, db_version)
-        connection: sqlite3.Connection = __get_connection()
+        connection = __get_connection()
         cursor = connection.cursor()
         update_sql: str = sqlhelper.create_simple_update_sql(
             table_name=TableName.DB_VERSION.value,
@@ -3363,6 +3563,63 @@ def __store_db_version(version: str):
         connection.commit()
         connection.close()
     msgproc.log(f"Db version correctly set to [{version}]")
+
+
+def do_migration_77():
+    # Replace the (key, value) index with a covering (key, value, album_id) one.
+    # The old index does not contain album_id, so queries that scan it in
+    # (key, value) order and then need album_id (e.g.
+    # get_album_property_key_occurence_list) fall back to a table lookup per row.
+    # The new index shares the same prefix, making the old one redundant, so it
+    # is dropped.
+    __do_create_table(
+        table_name=TableName.ALBUM_PROPERTY_V1.value,
+        sql=create_index_on_columns(
+            table_name=TableName.ALBUM_PROPERTY_V1.value,
+            index_name=(f"{TableName.ALBUM_PROPERTY_V1.value}_"
+                        f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value}_"
+                        f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}_"
+                        f"{AlbumPropertyMetaModel.ALBUM_ID.column_name.value}"),
+            column_name_list=[
+                AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name,
+                AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name,
+                AlbumPropertyMetaModel.ALBUM_ID.column_name]))
+    __do_drop_index(
+        index_name=(f"idx_{TableName.ALBUM_PROPERTY_V1.value}_"
+                    f"{TableName.ALBUM_PROPERTY_V1.value}_"
+                    f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value}_"
+                    f"{AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}"))
+
+
+def do_migration_76():
+    purge_id_cache()
+
+
+def do_migration_75():
+    __do_create_table(
+        table_name=TableName.ALBUM_METADATA_V1.value,
+        sql=__get_sql_alter_table_add_column(
+            table_name=TableName.ALBUM_METADATA_V1,
+            column_name=AlbumMetadataModel.ALBUM_GROUPING.column_name,
+            column_type="TEXT"))
+
+
+def do_migration_74():
+    __do_create_table(
+        table_name=TableName.ALBUM_METADATA_V1.value,
+        sql=__get_sql_alter_table_add_column(
+            table_name=TableName.ALBUM_METADATA_V1,
+            column_name=AlbumMetadataModel.ALBUM_COMMENT.column_name,
+            column_type="TEXT"))
+
+
+def do_migration_73():
+    __do_create_table(
+        table_name=TableName.ALBUM_METADATA_V1.value,
+        sql=__get_sql_alter_table_add_column(
+            table_name=TableName.ALBUM_METADATA_V1,
+            column_name=AlbumMetadataModel.ALBUM_ARTIST_MB_ID.column_name,
+            column_type="TEXT"))
 
 
 def do_migration_72():
@@ -4130,24 +4387,11 @@ def migration_template(new_version: str, migration_function: Callable):
     msgproc.log(f"Updated db to version {new_version}.")
 
 
-class Migration:
-
-    def __init__(self, migration_name: str, apply_on: str, migration_function: Callable[[], Any]):
-        self._migration_name: str = migration_name
-        self._apply_on: str = apply_on
-        self._migration_function: Callable[[], Any] = migration_function
-
-    @property
-    def migration_name(self) -> str:
-        return self._migration_name
-
-    @property
-    def apply_on(self) -> int:
-        return self._apply_on
-
-    @property
-    def migration_function(self) -> Callable[[], Any]:
-        return self._migration_function
+class Migration(NamedTuple):
+    migration_name: str
+    # None is for the initial migration
+    apply_on: str | None
+    migration_function: Callable[[], Any]
 
 
 def __create_migration(applies_on: int, migration_name: str, migration_function: Callable[[], None]):
@@ -4159,6 +4403,7 @@ def __create_migration(applies_on: int, migration_name: str, migration_function:
 
 def __init():
     verbose: bool = config.get_verbose_logging()
+    msgproc.log(f"persistence init: database timeout [{_database_timeout_seconds}]")
     __prepare_table_db_version()
     migrations: list[Migration] = [
         Migration(
@@ -4483,11 +4728,35 @@ def __init():
             applies_on=72,
             migration_name=(f"Altering table {TableName.ALBUM_METADATA_V1.value} "
                             f"adding {AlbumMetadataModel.ALBUM_REPLAY_GAIN.column_name.value}"),
-            migration_function=do_migration_72)]
+            migration_function=do_migration_72),
+        __create_migration(
+            applies_on=73,
+            migration_name=(f"Altering table {TableName.ALBUM_METADATA_V1.value} "
+                            f"adding {AlbumMetadataModel.ALBUM_ARTIST_MB_ID.column_name.value}"),
+            migration_function=do_migration_73),
+        __create_migration(
+            applies_on=74,
+            migration_name=(f"Altering table {TableName.ALBUM_METADATA_V1.value} "
+                            f"adding {AlbumMetadataModel.ALBUM_COMMENT.column_name.value}"),
+            migration_function=do_migration_74),
+        __create_migration(
+                    applies_on=75,
+                    migration_name=(f"Altering table {TableName.ALBUM_METADATA_V1.value} "
+                                    f"adding {AlbumMetadataModel.ALBUM_GROUPING.column_name.value}"),
+                    migration_function=do_migration_75),
+        __create_migration(
+                    applies_on=76,
+                    migration_name=("Purge id cache due to changes in ItemIdentifierKey"),
+                    migration_function=do_migration_76),
+        __create_migration(
+                    applies_on=77,
+                    migration_name=(f"Making index on {TableName.ALBUM_PROPERTY_V1.value} "
+                                    f"covering {AlbumPropertyMetaModel.ALBUM_ID.column_name.value}"),
+                    migration_function=do_migration_77)]
     current_migration: Migration
     migration_counter: int
     for migration_counter, current_migration in enumerate(migrations):
-        db_version: str = get_db_version()
+        db_version: str | None = get_db_version()
         if verbose:
             msgproc.log(f"Current db version is [{db_version}] -> "
                         f"Examining migration [{current_migration.migration_name}] "
@@ -4500,7 +4769,7 @@ def __init():
         else:
             if verbose:
                 msgproc.log(f"Migration [{current_migration.migration_name}] skipped.")
-    migrated_db_version: str = get_db_version()
+    migrated_db_version: str | None = get_db_version()
     msgproc.log(f"Current db version is [{migrated_db_version}]")
 
 

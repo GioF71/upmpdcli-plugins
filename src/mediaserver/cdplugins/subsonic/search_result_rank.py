@@ -86,7 +86,13 @@ def sort_artist_list_by_rank(
         search_value: str,
         artist_list: list[ArtistMetadata]) -> list[ArtistMetadata]:
     def get_names(a: ArtistMetadata) -> list[str]:
-        return [a.artist_name, a.artist_sort_name] if a.artist_sort_name else [a.artist_name]
+        lst: list[str] = []
+        if a.artist_name:
+            lst.append(a.artist_name)
+        # append sort name if not empty an different from artist_name
+        if a.artist_sort_name and not a.artist_sort_name in lst:
+            lst.append(a.artist_sort_name)
+        return lst
     return sort_obj_by_rank(
         search_value=search_value,
         obj_list=artist_list,

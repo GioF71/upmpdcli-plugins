@@ -15,32 +15,19 @@
 
 
 from enum import Enum
+from typing import NamedTuple
 
 
-class _ArtistRoleData:
+class _ArtistRoleData(NamedTuple):
+    key: str
+    display_value: str
 
-    def __init__(
-            self,
-            key: str,
-            display_value: str):
-        self.__key: str = key
-        self.__display_value: str = display_value
-    
-    @property
-    def key(self) -> str:
-        return self.__key
-
-    @property
-    def display_value(self) -> str:
-        return self.__display_value
-    
 
 class ArtistRole(Enum):
-
     ALBUM_ARTIST = _ArtistRoleData(
         key="albumartist",
         display_value="Album Artist")
-    
+
     @property
     def key(self) -> str:
         return self.value.key
@@ -48,7 +35,7 @@ class ArtistRole(Enum):
     @property
     def display_value(self) -> str:
         return self.value.display_value
-        
+
 
 def get_artist_role_display_value(key: str) -> str:
     curr: ArtistRole

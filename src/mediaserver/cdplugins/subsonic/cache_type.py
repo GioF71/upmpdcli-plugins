@@ -14,24 +14,18 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 from enum import Enum
+from typing import NamedTuple
 
 
 class CacheTypeException(Exception):
     """Raised when a CacheType error occurs."""
 
 
-class _CacheTypeData:
-
-    def __init__(self, cache_name: str):
-        self.__cache_name: str = cache_name
-
-    @property
-    def cache_name(self) -> str:
-        return self.__cache_name
+class _CacheTypeData(NamedTuple):
+    cache_name: str
 
 
 class CacheType(Enum):
-
     GENERIC_KEY_VALUE = _CacheTypeData("generic_kv")
     ITEM_IDENTIFIER_CODEC = _CacheTypeData("iid_codec")
 
@@ -42,9 +36,7 @@ class CacheType(Enum):
 
 # duplicate check
 name_checker_set: set[str] = set()
-id_checker_set: set[int] = set()
 for v in CacheType:
     if v.cache_name in name_checker_set:
         raise CacheTypeException(f"Duplicated name [{v.cache_name}]")
     name_checker_set.add(v.cache_name)
-    id_checker_set.add(v.cache_name)

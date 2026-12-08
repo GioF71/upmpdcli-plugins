@@ -17,13 +17,13 @@ from typing import Any
 
 import upmplgutils
 from dotenv import dotenv_values
-from subsonic_connector.configuration import ConfigurationInterface
-
-# uncomment when py-sonic with useragent support is released
-from subsonic_connector.connector import Constants as SubsonicConnectorConstants
 
 import constants
 from album_property_key import AlbumPropertyKey
+from subsonic_connector.configuration import Configuration
+
+# uncomment when py-sonic with useragent support is released
+from subsonic_connector.connector import Constants as SubsonicConnectorConstants
 from tag_type import TagType
 
 
@@ -35,8 +35,15 @@ def get_plugin_config_variable_name(name: str) -> str:
     return f"{constants.PluginConstant.PLUGIN_NAME.value}{name}"
 
 
-def _get_option_value(nm, dflt: Any = None):
+def _get_option_value(nm, dflt: Any = None) -> Any | None:
     return upmplgutils.getOptionValue(get_plugin_config_variable_name(nm), dflt)
+
+
+def _get_mandatory_option_value(nm, dflt: Any = None) -> Any:
+    v: Any | None = upmplgutils.getOptionValue(get_plugin_config_variable_name(nm), dflt)
+    if v is None or (isinstance(v, str) and len(v) == 0):
+        raise ConfigurationException(f"Value for key [{nm}] cannot be empty")
+    return v
 
 
 def _get_option_value_as_bool(nm: str, default_value: int) -> bool:
@@ -54,28 +61,31 @@ internet_radio_stations_supported: bool = True
 # end
 
 
-def is_transcode_enabled() -> bool:
-    return (get_config_param_as_str(constants.ConfigParam.TRANSCODE_CODEC) or
-            get_config_param_as_str(constants.ConfigParam.TRANSCODE_MAX_BITRATE))
+def _is_transcode_enabled() -> bool:
+    c: str | None = get_config_param_as_str(constants.ConfigParam.TRANSCODE_CODEC)
+    b: str | None = get_config_param_as_str(constants.ConfigParam.TRANSCODE_MAX_BITRATE)
+    return ((c is not None and len(c) > 0) or (b is not None and len(b) > 0))
 
 
-def get_transcode_codec() -> str:
-    transcode_codec: str = get_config_param_as_str(constants.ConfigParam.TRANSCODE_CODEC)
-    if transcode_codec:
+def get_transcode_codec() -> str | None:
+    transcode_codec: str | None = get_config_param_as_str(constants.ConfigParam.TRANSCODE_CODEC)
+    # is transcode codec specified?
+    if transcode_codec is not None and len(transcode_codec) > 0:
+        # go with that configured value
         return transcode_codec
     # only bitrate might be specified, in this case we return a fallback value for transcode codec
-    if is_transcode_enabled():
+    if _is_transcode_enabled():
         return constants.Defaults.FALLBACK_TRANSCODE_CODEC.value
     return None
 
 
-def get_transcode_max_bitrate() -> int:
-    transcode_max_bitrate: str = get_config_param_as_str(constants.ConfigParam.TRANSCODE_MAX_BITRATE)
+def get_transcode_max_bitrate() -> int | None:
+    transcode_max_bitrate: str | None = get_config_param_as_str(constants.ConfigParam.TRANSCODE_MAX_BITRATE)
     if transcode_max_bitrate:
         return int(transcode_max_bitrate)
     # if transcode codec is specified, we return the default, if available
-    transcode_codec: str = get_config_param_as_str(constants.ConfigParam.TRANSCODE_CODEC)
-    if transcode_codec:
+    transcode_codec: str | None = get_config_param_as_str(constants.ConfigParam.TRANSCODE_CODEC)
+    if transcode_codec is not None:
         return constants.get_default_bitrate_by_codec(transcode_codec)
     # nothing to do
     return None
@@ -90,7 +100,7 @@ def is_tag_supported(tag: TagType) -> bool:
     return True
 
 
-def get_config_param_as_str(configuration_parameter: constants.ConfigParam, allow_non_str: bool = False) -> str:
+def get_config_param_as_str(configuration_parameter: constants.ConfigParam, allow_non_str: bool = False) -> str | None:
     dv: str | None = configuration_parameter.default_value
     if dv is not None and not isinstance(dv, str) and not allow_non_str:
         raise ConfigurationException(f"Invalid default value for [{configuration_parameter.key}]")
@@ -104,13 +114,13 @@ def get_config_param_as_str(configuration_parameter: constants.ConfigParam, allo
     return str(v)
 
 
-def get_config_param_as_int(configuration_parameter: constants.ConfigParam) -> str:
+def get_config_param_as_int(configuration_parameter: constants.ConfigParam) -> int:
     dv: int | None = configuration_parameter.default_value
-    if dv is not None and not isinstance(dv, int):
+    if dv is None or not isinstance(dv, int):
         raise ConfigurationException(f"Invalid default value for [{configuration_parameter.key}]")
     v: Any = _get_option_value(configuration_parameter.key, dv)
     if v is None:
-        return None
+        raise ConfigurationException(f"Invalid value for [{configuration_parameter.key}] (not set)")
     # v is set, check type!
     if isinstance(v, int):
         return v
@@ -180,51 +190,55 @@ def get_webserver_path_images_cache() -> list[str]:
 
 def get_custom_headers() -> dict[str, str]:
     custom_headers: dict[str, str] = {}
-    custom_headers_file_name: str = get_config_param_as_str(constants.ConfigParam.CUSTOM_HEADERS_FILE_NAME)
+    custom_headers_file_name: str | None = get_config_param_as_str(constants.ConfigParam.CUSTOM_HEADERS_FILE_NAME)
     # msgproc.log(f"UpmpdcliSubsonicConfig custom_headers_file_name [{custom_headers_file_name}]")
     if custom_headers_file_name:
-        loaded_custom_headers: dict[str, str] = dotenv_values(custom_headers_file_name)
-        custom_headers.update(loaded_custom_headers)
+        loaded_custom_headers: dict[str, str | None] = dotenv_values(custom_headers_file_name)
+        # dotenv_values() yields None for keys without a value: these are not valid headers.
+        custom_headers.update({k: v for k, v in loaded_custom_headers.items() if v is not None})
     return custom_headers
 
 
-class UpmpdcliSubsonicConfig(ConfigurationInterface):
+class UpmpdcliSubsonicConfig(Configuration):
 
     def __init__(self):
         self.__custom_headers: dict[str, str] = get_custom_headers()
 
-    def getBaseUrl(self) -> str: return _get_option_value("baseurl")
+    def getBaseUrl(self) -> str: return _get_mandatory_option_value("baseurl")
 
-    def getPort(self) -> int: return _get_option_value("port")
+    def getPort(self) -> int: return _get_mandatory_option_value("port")
 
-    def getServerPath(self) -> int: return _get_option_value("serverpath")
+    def getServerPath(self) -> str | None: return _get_option_value("serverpath")
 
-    def getUserName(self) -> str: return _get_option_value("user")
+    def getUserName(self) -> str: return _get_mandatory_option_value("user")
 
-    def getPassword(self) -> str: return _get_option_value("password")
+    def getPassword(self) -> str: return _get_mandatory_option_value("password")
 
     def getLegacyAuth(self) -> bool:
-        legacy_auth_enabled_str: str = _get_option_value("legacyauth", "false")
+        legacy_auth_enabled_str: str | None = _get_option_value("legacyauth", "false")
+        if legacy_auth_enabled_str is None:
+            # assume False
+            return False
         if legacy_auth_enabled_str.lower() not in ["true", "false", "1", "0"]:
             raise ConfigurationException(f"Invalid value for SUBSONIC_LEGACYAUTH [{legacy_auth_enabled_str}]")
         return legacy_auth_enabled_str in ["true", "1"]
 
-    def getSalt(self) -> str:
+    def getSalt(self) -> str | None:
         return None
 
-    def getToken(self) -> str:
+    def getToken(self) -> str | None:
         return None
 
-    def getUserAgent(self) -> bool:
+    def getUserAgent(self) -> str | None:
         # only use empty user agent if explicitly instructed to do so
         if get_config_param_as_bool(constants.ConfigParam.SKIP_USER_AGENT):
             return None
-        user_agent_str: str = get_config_param_as_str(constants.ConfigParam.USER_AGENT)
+        user_agent_str: str | None = get_config_param_as_str(constants.ConfigParam.USER_AGENT)
         if user_agent_str is None or len(user_agent_str) == 0:
             user_agent_str = constants.ConfigParam.USER_AGENT.default_value
         return user_agent_str
 
-    def getCustomHeaders(self) -> dict[str, str]:
+    def getCustomHeaders(self) -> dict[str, str] | None:
         return self.__custom_headers
 
     def getApiVersion(self) -> str: return SubsonicConnectorConstants.API_VERSION.value

@@ -18,28 +18,23 @@
 import copy
 import datetime
 import glob
+import hashlib
+import json
 import mimetypes
 import os
 import re
 import secrets
 import time
+from collections import defaultdict
 from collections.abc import Callable
 from enum import Enum
 from functools import cmp_to_key
-from typing import Any
+from typing import Any, NamedTuple
 
 import musicbrainzutils
 import requests
+import string_util
 import upmpdmeta
-from subsonic_connector.album import Album
-from subsonic_connector.album_list import AlbumList
-from subsonic_connector.artist import Artist
-from subsonic_connector.connector import Connector
-from subsonic_connector.list_type import ListType
-from subsonic_connector.playlist_entry import PlaylistEntry
-from subsonic_connector.response import Response
-from subsonic_connector.search_result import SearchResult
-from subsonic_connector.song import Song
 
 import album_util
 import audio_codec
@@ -48,20 +43,35 @@ import config
 import connector_provider
 import constants
 import datetime_util
+import mapping
 import persistence
 import request_cache
 import upnp_util
 from album_metadata import AlbumMetadata
 from album_property_key import AlbumPropertyKey
 from artist_from_album import ArtistFromAlbum
+from artist_metadata import ArtistMetadata
 from common_data_structures import ArtistIdNameCoverArt
 from disc_title import DiscTitle
 from element_type import ElementType
 from metadata_model import AlbumMetadataModel
 from msgproc_provider import msgproc
 from replay_gain import ReplayGain
+from retrieved_art import RetrievedArt
 from song_data_structures import SongArtist, SongArtistType, SongContributor
 from song_info import SongInfo
+from subsonic_connector.album import Album
+from subsonic_connector.album_list import AlbumList
+from subsonic_connector.artist import Artist
+from subsonic_connector.artist_list_item import ArtistListItem
+from subsonic_connector.connector import Connector
+from subsonic_connector.list_type import ListType
+from subsonic_connector.playlist import Playlist
+from subsonic_connector.playlist_entry import PlaylistEntry
+from subsonic_connector.response import Response
+from subsonic_connector.search_result import SearchResult
+from subsonic_connector.similar_artist import SimilarArtist
+from subsonic_connector.song import Song
 from tag_type import TagType
 
 
@@ -83,63 +93,107 @@ def convert_album_properties(album_properties: dict[str, list[Any]]) -> dict[Alb
         lossless_status: audio_codec.LosslessStatus = audio_codec.get_lossless_status_by_value(v=v)
         if lossless_status:
             upd_dict[AlbumMetadataModel.ALBUM_LOSSLESS_STATUS] = lossless_status.value
-    quality_badge: str = (album_properties[AlbumPropertyKey.QUALITY_BADGE.property_key][0]
+    quality_badge: str | None = (album_properties[AlbumPropertyKey.QUALITY_BADGE.property_key][0]
                           if AlbumPropertyKey.QUALITY_BADGE.property_key in album_properties else None)
     if quality_badge:
         upd_dict[AlbumMetadataModel.QUALITY_BADGE] = quality_badge
     return upd_dict
 
 
-def build_album_properties(album: Album) -> dict[str, list[Any]]:
+def build_album_properties(album: Album, album_metadata: AlbumMetadata | None = None) -> dict[str, list[Any]]:
     res: dict[str, list[str]] = {}
     # has musicbrainz?
-    mb_id: str = get_album_musicbrainz_id(album=album)
+    mb_id: str | None = get_album_musicbrainz_id(album=album)
     res[AlbumPropertyKey.HAS_MUSICBRAINZ.property_key] = ["yes" if mb_id and len(mb_id) > 0 else "no"]
-    cover_art: str = album.getCoverArt()
+    cover_art: str | None = RetrievedArt(obj=album).obj_cover_art
     res[AlbumPropertyKey.HAS_COVER_ART.property_key] = ["yes" if cover_art and len(cover_art) > 0 else "no"]
-    genres: list[str] = album.getGenres()
+    genres: list[str] = get_album_genres(
+        album=album,
+        album_metadata=album_metadata)
     res[AlbumPropertyKey.GENRE.property_key] = list(set(genres))
-    year: int = album.getYear()
+    year: int | None = album.getYear()
     res[AlbumPropertyKey.MOOD.property_key] = list(set(get_album_moods(album=album)))
+    res[AlbumPropertyKey.GROUPINGS.property_key] = list(set(get_album_groupings(
+        album=album,
+        album_metadata=album_metadata)))
     if year:
         res[AlbumPropertyKey.YEAR.property_key] = [str(year)]
-        res[AlbumPropertyKey.DECADE.property_key] = [__get_decade(year)]
+        res[AlbumPropertyKey.DECADE.property_key] = [_get_decade(year)]
     # label
     res[AlbumPropertyKey.LABEL.property_key] = get_album_record_label_names(album=album)
     # label (initial)
-    res[AlbumPropertyKey.LABEL_INITIAL.property_key] = [x[0:1].upper() for x in get_album_record_label_names(album=album)]
+    label_list: list[str] = get_album_record_label_names(album=album)
+    res[AlbumPropertyKey.LABEL_INITIAL_F1.property_key] = [x[0:1].upper() for x in label_list]
+    res[AlbumPropertyKey.LABEL_INITIAL_F2.property_key] = [x[0:2].upper() for x in [l for l in label_list if len(l) >= 2]]
+    res[AlbumPropertyKey.LABEL_INITIAL_F3.property_key] = [x[0:3].upper() for x in [l for l in label_list if len(l) >= 3]]
     # artists
     album_artist_set: set[str] = set()
-    album_artist_set.add(get_album_display_artist(album=album))
+    album_artist_id_set: set[str] = set()
+    album_display_artist: str | None = get_album_display_artist(album=album)
+    if album_display_artist is not None:
+        album_artist_set.add(album_display_artist)
+    artist_id: str | None = album.getArtistId()
+    if artist_id:
+        album_artist_id_set.add(artist_id)
     album_artist_set.update([x.artist_name for x in get_artists_from_album(
+        album=album,
+        item_key=constants.ItemKey.ALBUM_ARTISTS)])
+    album_artist_id_set.update([x.artist_id for x in get_artists_from_album(
         album=album,
         item_key=constants.ItemKey.ALBUM_ARTISTS)])
     album_artist_set.update([x.artist_name for x in get_artists_from_album(
         album=album,
         item_key=constants.ItemKey.ARTISTS)])
-    # add album title
-    res[AlbumPropertyKey.ALBUM_TITLE.property_key] = [album.getTitle()]
+    album_artist_id_set.update([x.artist_id for x in get_artists_from_album(
+        album=album,
+        item_key=constants.ItemKey.ARTISTS)])
+    # add fully capitalized album title so we avoid collisions when some albums have
+    # slightly different case in any of the words
+    title: str = album.getName()
+    # should title be empty, sm_title would be a string of zero length
+    sm_title: str = string_util.smart_title(title)
+    res[AlbumPropertyKey.ALBUM_TITLE.property_key] = [sm_title] if title else []
+    # album title with duration
+    album_duration: str = get_album_duration_display(album=album)
+    title_and_duration: str = f"{sm_title} [{album_duration}]"
+    res[AlbumPropertyKey.ALBUM_TITLE_DURATION.property_key] = [title_and_duration]
+    # title, track count, duration
+    title_track_count_duration: str = f"{sm_title} [{album.getSongCount()} tracks] [{album_duration}]"
+    res[AlbumPropertyKey.ALBUM_TITLE_TRACK_COUNT_DURATION.property_key] = [title_track_count_duration]
+    # title, track count
+    title_track_count: str = f"{sm_title} [{album.getSongCount()} tracks]"
+    res[AlbumPropertyKey.ALBUM_TITLE_TRACK_COUNT.property_key] = [title_track_count]
     # add album version
     album_version: str | None = get_album_version(album=album)
-    res[AlbumPropertyKey.ALBUM_VERSION.property_key] = _split_album_version(album_version)
+    if album_version:
+        res[AlbumPropertyKey.ALBUM_VERSION.property_key] = _split_album_version(album_version)
     # add album mb id
     album_mb_id: str | None = get_album_musicbrainz_id(album=album)
     res[AlbumPropertyKey.ALBUM_MB_ID.property_key] = [album_mb_id] if album_mb_id else []
     # at this point I can just extract the album artist list
     res[AlbumPropertyKey.ALBUM_ARTIST.property_key] = list(album_artist_set)
+    res[AlbumPropertyKey.ALBUM_ARTIST_WORD_INITIAL_F1.property_key] = list(string_util.word_initials(album_artist_set, initial_length=1))
+    #res[AlbumPropertyKey.ALBUM_ARTIST_WORD_INITIAL_F2.property_key] = list(string_util.word_initials(album_artist_set, initial_length=2))
+    res[AlbumPropertyKey.ALBUM_ARTIST_ID.property_key] = list(album_artist_id_set)
     # release types (don't complain about anomalies in release types again)
     release_types: list[str] = get_album_release_types(album=album, print_function=None).types
     res[AlbumPropertyKey.RELEASE_TYPE.property_key] = release_types
     # suffixes and lossless status
     song_list: list[Song] = album.getSongs()
     if len(song_list if song_list else []) > 0:
-        song_properties: dict[str, Any] = build_album_properties_from_songs(song_list=song_list)
+        song_properties: dict[str, Any] = build_album_properties_from_songs(
+            album=album,
+            song_list=song_list,
+            album_metadata=album_metadata)
         # contribute to main dictionary
         res.update(song_properties)
     return res
 
 
-def build_album_properties_from_songs(song_list: list[Song]) -> dict[str, list[Any]]:
+def build_album_properties_from_songs(
+        album: Album,
+        song_list: list[Song],
+        album_metadata: AlbumMetadata | None = None) -> dict[str, list[Any]]:
     res: dict[str, list[str]] = {}
     # suffixes and lossless status
     non_empty_suffix_list: list[str] = [x.getSuffix().lower() for x in list(filter(lambda x: x.getSuffix() is not None, song_list))]
@@ -152,12 +206,11 @@ def build_album_properties_from_songs(song_list: list[Song]) -> dict[str, list[A
     elif len(lossless_statuses) == 2:
         res[AlbumPropertyKey.LOSSLESS_STATUS.property_key] = [audio_codec.LosslessStatus.MIXED.value]
     # quality badge?
-    quality_badge: str = calc_song_list_quality_badge(song_list=song_list)
-    if quality_badge:
-        res[AlbumPropertyKey.QUALITY_BADGE.property_key] = [quality_badge]
+    quality_badge: str | None = calc_song_list_quality_badge(song_list=song_list)
+    res[AlbumPropertyKey.QUALITY_BADGE.property_key] = [quality_badge] if quality_badge else []
     # resolution
     song_resolution_list: list[audio_codec.ResolutionStatus] = calc_song_list_resolution(song_list=song_list)
-    res[AlbumPropertyKey.RESOLUTION_STATUS.property_key] = song_resolution_list
+    res[AlbumPropertyKey.RESOLUTION_STATUS.property_key] = [x.value for x in song_resolution_list]
     bit_depth_list: list[str] = list({str(get_song_bit_depth(x)) for x in song_list})
     if bit_depth_list:
         res[AlbumPropertyKey.BIT_DEPTH.property_key] = bit_depth_list
@@ -169,61 +222,87 @@ def build_album_properties_from_songs(song_list: list[Song]) -> dict[str, list[A
         res[AlbumPropertyKey.CHANNEL_COUNT.property_key] = channel_count_list
     # get artists from songs (both types)
     song_artist_set: set[str] = set()
+    song_artist_id_set: set[str] = set()
     song_artist_list_by_type: list[SongArtist]
     for song_artist_list_by_type in ([
             get_song_artists_by_type(
                 song=s,
-                song_artist_type=SongArtistType.SONG_ALBUM_ARTIST) + get_song_artists_by_type(
-                    song=s,
-                    song_artist_type=SongArtistType.SONG_ARTIST)
+                song_artist_type=SongArtistType.SONG_ALBUM_ARTIST) +
+            get_song_artists_by_type(
+                song=s,
+                song_artist_type=SongArtistType.SONG_ARTIST)
             for s in song_list]):
         curr_song_artist: SongArtist
         for curr_song_artist in song_artist_list_by_type:
             song_artist_set.add(curr_song_artist.artist_name)
-    # set artist propery
+            song_artist_id_set.add(curr_song_artist.artist_id)
+    # set artist properties
     res[AlbumPropertyKey.ARTIST.property_key] = list(song_artist_set)
+    res[AlbumPropertyKey.ARTIST_WORD_INITIAL_F1.property_key] = list(string_util.word_initials(song_artist_set, initial_length=1))
+    res[AlbumPropertyKey.ARTIST_ID.property_key] = list(song_artist_id_set)
     # contributors
     contributor_name_set: set[str] = set()
+    contributor_id_set: set[str] = set()
     song_contributor_list: list[SongContributor]
-    for song_contributor_list in ([get_song_contributors(song=s) for s in song_list]):
+    for song_contributor_list in ([get_song_contributors(song=s, include_song_artist=False) for s in song_list]):
         curr_song_contributor: SongContributor
         for curr_song_contributor in song_contributor_list:
             contributor_name_set.add(curr_song_contributor.artist_name)
+            contributor_id_set.add(curr_song_contributor.artist_id)
     res[AlbumPropertyKey.CONTRIBUTOR.property_key] = list(contributor_name_set)
-    # all artists
-    all_song_artist_names: list[str] = contributor_name_set.union(song_artist_set)
-    res[AlbumPropertyKey.ARTIST_CONTRIBUTOR.property_key] = all_song_artist_names
+    res[AlbumPropertyKey.CONTRIBUTOR_WORD_INITIAL_F1.property_key] = list(string_util.word_initials(contributor_name_set, initial_length=1))
+
+    res[AlbumPropertyKey.CONTRIBUTOR_ID.property_key] = list(contributor_id_set)
+    # title, track structure hash
+    # This hash takes the array of track durations into account
+    track_durations: list[int] = [d for x in song_list if (d := x.getDuration()) is not None]
+    data_bytes = json.dumps(track_durations).encode("utf-8")
+    # Generate a consistent MD5 or SHA-256 hash string
+    structure_hash: str = hashlib.md5(data_bytes).hexdigest()
+    title_track_structure_hash: str = (f"{string_util.smart_title(album.getName())} "
+                                       f"[{album.getSongCount()}] [{quality_badge}] [{structure_hash}]")
+    res[AlbumPropertyKey.ALBUM_TITLE_TRACK_STRUCTURE_HASH.property_key] = [title_track_structure_hash]
+    # grouping might need to be updated now that we have song list (album_metadata can be updated!)
+    if album_metadata is not None:
+        grouping_list: list[str] = get_album_groupings(album=album, album_metadata=album_metadata)
+        res[AlbumPropertyKey.GROUPINGS.property_key] = grouping_list
     return res
 
 
-def __get_decade(year: int) -> str:
+def _get_decade(year: int) -> str:
     return f"{(year // 10) * 10}s"
 
 
-def __is_multiple_of_2_8m(n: int) -> bool:
+def _is_multiple_of_2_8m(n: int) -> bool:
     # We use underscores for readability; Python treats 2_800_000 as 2800000
-    target = 2_822_400
+    target: int = 2_822_400
     # Check if the remainder is 0 and the number is not 0 (if 0 isn't desired)
     return bool(n != 0 and n % target == 0)
 
 
-def calc_song_resolution(song: Song) -> audio_codec.ResolutionStatus:
+def _calc_song_resolution(song: Song) -> audio_codec.ResolutionStatus:
     # lossless?
-    bit_depth: int = get_song_bit_depth(song=song)
+    bit_depth: int | None = get_song_bit_depth(song=song)
+    if bit_depth is None:
+        # assume low resolution
+        return audio_codec.ResolutionStatus.LOW
     lossy: bool = is_lossy(suffix=song.getSuffix(), bit_depth=bit_depth)
     if lossy or bit_depth == 0 or (bit_depth != 1 and bit_depth < 16):
         # resolution is low
         return audio_codec.ResolutionStatus.LOW
     # lossless. distinguish.
-    sample_rate: int = get_song_sampling_rate(song=song)
+    sample_rate: int | None = get_song_sampling_rate(song=song)
+    if sample_rate is None:
+        # assume low resolution
+        return audio_codec.ResolutionStatus.LOW
     if bit_depth == 16 and sample_rate in [44100, 48000]:
         # lower than standard res
         return audio_codec.ResolutionStatus.STD
-    elif ((bit_depth == 1 and __is_multiple_of_2_8m(sample_rate)) or
+    elif ((bit_depth == 1 and _is_multiple_of_2_8m(sample_rate)) or
             (bit_depth > 16 and sample_rate >= 44100)):
         return audio_codec.ResolutionStatus.HIRES
     # fallback to low
-    msgproc.log(f"calc_song_resolution [{song.getId()}] "
+    msgproc.log(f"_calc_song_resolution [{song.getId()}] "
                 f"lossy [{lossy}] "
                 f"bit_depth [{bit_depth}] "
                 f"sample_rate [{sample_rate}] "
@@ -231,16 +310,16 @@ def calc_song_resolution(song: Song) -> audio_codec.ResolutionStatus:
     return audio_codec.ResolutionStatus.LOW
 
 
-def calc_song_list_resolution(
-        song_list: list[Song],
-        list_identifier: str | None = None) -> list[str]:
-    return list({calc_song_resolution(x).value for x in song_list})
+def calc_song_list_resolution(song_list: list[Song] | None) -> list[audio_codec.ResolutionStatus]:
+    if song_list is None or len(song_list) == 0:
+        return []
+    return list({_calc_song_resolution(x) for x in song_list})
 
 
 def calc_song_list_quality_badge(
         song_list: list[Song],
-        list_identifier: str | None = None) -> str:
-    prop_dict: dict[str, list[int]] = _get_track_list_streaming_properties(song_list=song_list)
+        list_identifier: str | None = None) -> str | None:
+    prop_dict: dict[str, list[Any]] = _get_track_list_streaming_properties(song_list=song_list)
     song_info_list: list[SongInfo] = get_song_info_list(song_list=song_list)
     if not song_info_list or len(song_info_list) == 0:
         # msgproc.log(f"calc_song_list_quality_badge for [{list_identifier}] no tracks were processed")
@@ -253,15 +332,15 @@ def calc_song_list_quality_badge(
     # are they all lossy?
     all_lossy: bool = __all_lossy(song_info_list)
     # do they all have the same bitrate?
-    unique_bitrate: int = _get_unique_bitrate(prop_dict)
+    unique_bitrate: int | None = _get_unique_bitrate(prop_dict)
     # do they all have the same suffix?
-    unique_suffix: str = _get_unique_suffix(prop_dict)
+    unique_suffix: str | None = _get_unique_suffix(prop_dict)
     # do they all have the same sampling rate?
-    unique_sampling_rate: int = __get_unique_sampling_rate(prop_dict)
-    readable_unique_sampling_rate: str = __get_readable_sampling_rate(unique_sampling_rate)
+    unique_sampling_rate: int | None = _get_unique_sampling_rate(prop_dict)
+    readable_unique_sampling_rate: str | None = _get_readable_sampling_rate(unique_sampling_rate)
     if all_lossy:
         # we always return from this branch
-        if (unique_suffix is not None) and (unique_sampling_rate is not None):
+        if (unique_suffix is not None) and (unique_sampling_rate is not None) and (readable_unique_sampling_rate is not None):
             return f"{unique_suffix}/{readable_unique_sampling_rate}"
         else:
             if unique_suffix:
@@ -269,9 +348,9 @@ def calc_song_list_quality_badge(
             else:
                 # fallback
                 return "lossy"
-    bit_depth_list: list[int] = prop_dict[_StreamingDictKey.DICT_KEY_BITDEPTH.value]
+    bit_depth_list: list[int] = prop_dict.get(_StreamingDictKey.DICT_KEY_BITDEPTH.value, [])
     bit_depth_list.sort(reverse=True)
-    sampling_rate_list: list[int] = prop_dict[_StreamingDictKey.DICT_KEY_SAMPLERATE.value]
+    sampling_rate_list: list[int] = prop_dict.get(_StreamingDictKey.DICT_KEY_SAMPLERATE.value, [])
     sampling_rate_list.sort(reverse=True)
     if len(bit_depth_list) == 0 or len(sampling_rate_list) == 0:
         msgproc.log("Empty streaming info in [{list_identifier}]")
@@ -292,17 +371,17 @@ def calc_song_list_quality_badge(
         if best_bit_depth == 16 and best_sampling_rate == 44100:
             return "~CD"
         if best_bit_depth == 16 and best_sampling_rate >= 48000:
-            return f"~16/{__get_readable_sampling_rate(best_sampling_rate)}"
+            return f"~16/{_get_readable_sampling_rate(best_sampling_rate)}"
         if best_bit_depth == 0:
-            return f"~Lossy/{__get_readable_sampling_rate(best_sampling_rate)}"
+            return f"~Lossy/{_get_readable_sampling_rate(best_sampling_rate)}"
         # other cases?
-        return f"~{best_bit_depth}/{__get_readable_sampling_rate(best_sampling_rate)}"
+        return f"~{best_bit_depth}/{_get_readable_sampling_rate(best_sampling_rate)}"
     else:
         # list sizes or bit_depth and sampling rate are 1
-        sr: str = __get_readable_sampling_rate(best_sampling_rate)
+        sr: str | None = _get_readable_sampling_rate(best_sampling_rate)
         if best_bit_depth == 0:
             # lossy
-            suffix_list: list[str] = (prop_dict.get(_StreamingDictKey.DICT_KEY_SUFFIX.value, []))
+            suffix_list: list[str] = prop_dict.get(_StreamingDictKey.DICT_KEY_SUFFIX.value, [])
             display_codec: str = (suffix_list[0]
                                   if len(suffix_list) == 1
                                   else "lossy")
@@ -328,48 +407,60 @@ def calc_song_list_quality_badge(
                 return f"~{best_bit_depth}/{sr}"
 
 
-def _get_avg_bitrate(song_info_list: list[SongInfo]) -> float:
+def get_avg_bitrate(song_info_list: list[SongInfo] | None) -> float | None:
+    # prevent division by 0
+    if song_info_list is None or len(song_info_list) == 0:
+        return None
     sum_v: float = 0.0
+    duration_sum: int = 0
     current: SongInfo
+    # we expect all song to have bitrate and duration (this one must also be != 0)
     for current in song_info_list:
-        if not current.bitrate or not current.duration:
+        # check bitrate and duration to be available
+        if current.bitrate is None or (current.duration is None):
             # we just skip it
             continue
         sum_v += float(current.bitrate) * float(current.duration)
-    duration_sum: float = sum([x.duration for x in song_info_list])
-    return sum_v / float(duration_sum)
+        duration_sum += current.duration
+    v: float | None = sum_v / float(duration_sum) if duration_sum > 0 else None
+    return v
 
 
-def _get_avg_bitrate_int(song_info_list: list[SongInfo]):
-    return int(_get_avg_bitrate(song_info_list))
+def get_avg_bitrate_int(song_info_list: list[SongInfo] | None) -> int | None:
+    br: float | None = get_avg_bitrate(song_info_list)
+    return int(br) if br else None
+
+
+def _song_to_song_info(song: Song) -> SongInfo:
+    return SongInfo(
+        song_id=song.getId(),
+        bit_depth=get_song_bit_depth(song=song),
+        bitrate=song.getBitRate(),
+        sampling_rate=get_song_sampling_rate(song=song),
+        duration=song.getDuration(),
+        suffix=song.getSuffix())
 
 
 def get_song_info_list(song_list: list[Song]) -> list[SongInfo]:
-    return [SongInfo(
-            song_id=song.getId(),
-            bit_depth=get_song_bit_depth(song=song),
-            bitrate=song.getBitRate(),
-            sampling_rate=get_song_sampling_rate(song=song),
-            duration=song.getDuration(),
-            suffix=song.getSuffix()) for song in song_list]
+    return [_song_to_song_info(song=song) for song in (song_list if song_list else [])]
 
 
-def __get_unique_sampling_rate(prop_dict: dict[str, list[int]]) -> int:
+def _get_unique_sampling_rate(prop_dict: dict[str, list[Any]]) -> int | None:
     sampling_rate_list: list[int] = (prop_dict.get(_StreamingDictKey.DICT_KEY_SAMPLERATE.value, []))
     if len(sampling_rate_list) == 1:
         return sampling_rate_list[0]
     return None
 
 
-def _get_unique_bitrate(prop_dict: dict[str, list[int]]) -> int:
+def _get_unique_bitrate(prop_dict: dict[str, list[int]]) -> int | None:
     bitrate_list: list[int] = (prop_dict.get(_StreamingDictKey.DICT_KEY_BITRATE.value, []))
     if len(bitrate_list) == 1:
         return bitrate_list[0]
     return None
 
 
-def _get_unique_suffix(prop_dict: dict[str, list[int]]) -> str:
-    suffix_list: list[str] = list({x.lower() for x in (prop_dict.get(_StreamingDictKey.DICT_KEY_SUFFIX.value, []))})
+def _get_unique_suffix(prop_dict: dict[str, list[Any]]) -> str | None:
+    suffix_list: list[str] = list({str(x).lower() for x in (prop_dict.get(_StreamingDictKey.DICT_KEY_SUFFIX.value, []))})
     if len(suffix_list) == 1:
         return suffix_list[0]
     return None
@@ -380,16 +471,17 @@ def _get_track_list_streaming_properties(song_list: list[Song]) -> dict[str, lis
     song: Song
     for song in song_list:
         # bit depth
-        bit_depth: int = get_song_bit_depth(song=song)
+        bit_depth: int | None = get_song_bit_depth(song=song)
         __maybe_append_to_dict_list(result, _StreamingDictKey.DICT_KEY_BITDEPTH.value, bit_depth)
         # sampling rate
-        sampling_rate: int = get_song_sampling_rate(song=song)
+        sampling_rate: int | None = get_song_sampling_rate(song=song)
         __maybe_append_to_dict_list(result, _StreamingDictKey.DICT_KEY_SAMPLERATE.value, sampling_rate)
         # suffix
-        suffix: str = song.getSuffix().lower() if song.getSuffix() else None
+        sfx: str | None = song.getSuffix()
+        suffix: str | None = sfx.lower() if sfx else None
         __maybe_append_to_dict_list(result, _StreamingDictKey.DICT_KEY_SUFFIX.value, suffix)
         # bitrate
-        bitrate: int = song.getBitRate()
+        bitrate: int | None = song.getBitRate()
         __maybe_append_to_dict_list(result, _StreamingDictKey.DICT_KEY_BITRATE.value, bitrate)
     return result
 
@@ -414,8 +506,10 @@ def calc_lossless_status(song_info_list: list[SongInfo]) -> audio_codec.Lossless
         return audio_codec.LosslessStatus.LOSSLESS
 
 
-def is_lossy(suffix: str, bit_depth: int) -> bool:
-    if not bit_depth or bit_depth == 0:
+def is_lossy(suffix: str | None, bit_depth: int | None) -> bool:
+    # assume lossy if we don't have a bit_depth
+    # or of course if it's set to 0
+    if bit_depth is None or bit_depth == 0:
         return True
     # also select suffix are lossy
     if suffix is not None:
@@ -438,7 +532,7 @@ def __maybe_append_to_dict_list(
         new_value: Any):
     if new_value is None:
         return
-    item_list: list[Any] = None
+    item_list: list[Any] | None = None
     if dict_key not in prop_dict:
         item_list = []
         # list was not there, safe to add
@@ -476,7 +570,9 @@ __readable_sr: dict[int, str] = {
 }
 
 
-def __get_readable_sampling_rate(sampling_rate: int) -> str:
+def _get_readable_sampling_rate(sampling_rate: int | None) -> str | None:
+    if not sampling_rate:
+        return None
     sr: str = (__readable_sr[sampling_rate]
                if sampling_rate in __readable_sr
                else str(sampling_rate))
@@ -485,7 +581,7 @@ def __get_readable_sampling_rate(sampling_rate: int) -> str:
 
 def get_random_art_by_genre(
         genre: str,
-        max_items: int = 100) -> str:
+        max_items: int = 100) -> str | None:
     connector: Connector = connector_provider.get()
     response: Response[AlbumList] = connector.getAlbumList(
         ltype=ListType.BY_GENRE,
@@ -501,8 +597,10 @@ def get_random_art_by_genre(
 
 
 def try_get_album(
-        album_id: str,
-        propagate_fail: bool = False) -> Album:
+        album_id: str | None,
+        propagate_fail: bool = False) -> Album | None:
+    if album_id is None:
+        return None
     start: float = time.time()
     try:
         res: Response[Album] = connector_provider.get().getAlbum(album_id)
@@ -518,65 +616,76 @@ def try_get_album(
             raise
 
 
-def try_get_artist(artist_id: str) -> Artist:
+def try_get_artist(artist_id: str) -> Artist | None:
     start: float = time.time()
     try:
         res: Response[Artist] = connector_provider.get().getArtist(artist_id)
-        artist: Artist = res.getObj() if res and res.isOk() else None
+        artist: Artist | None = res.getObj() if res and res.isOk() else None
         if config.get_verbose_logging():
             msgproc.log(f"try_get_artist loaded artist_id [{artist_id}] "
                         f"success [{artist is not None}] in "
                         f"[{(time.time() - start):.3f}] sec")
         return artist
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         msgproc.log(f"Cannot find Artist by artist_id [{artist_id}] due to [{type(e)}] [{e}]")
 
 
-def get_cover_art_by_song(song: Song) -> str:
+def get_cover_art_by_song(song: Song | None) -> str | None:
     return song.getCoverArt() if song else None
 
 
-def get_cover_art_by_album(album: Album) -> str:
+def get_cover_art_by_album(album: Album | None) -> str | None:
     return album.getCoverArt() if album else None
 
 
-def get_cover_art_by_album_id(album_id: str) -> str:
-    album: Album = try_get_album(album_id=album_id)
+def get_cover_art_by_album_id(album_id: str | None) -> str | None:
+    if album_id is None:
+        return None
+    album: Album | None = try_get_album(album_id=album_id)
     return get_cover_art_by_album(album=album)
 
 
-def get_cover_art_url_by_album(album: Album) -> str:
+def get_cover_art_url_by_album(album: Album) -> str | None:
     return build_cover_art_url(item_id=get_cover_art_by_album(album=album))
 
 
-def get_cover_art_url_by_song(song: Song) -> str:
+def get_cover_art_url_by_song(song: Song | None) -> str | None:
     return build_cover_art_url(item_id=get_cover_art_by_song(song=song))
 
 
-def get_cover_art_url_by_album_id(album_id: str) -> str:
+def get_cover_art_url_by_album_id(album_id: str | None) -> str | None:
+    if album_id is None:
+        return None
     return build_cover_art_url(item_id=get_cover_art_by_album_id(album_id=album_id))
 
 
-def get_album_tracks(album_id: str, album: Album | None = None) -> tuple[Album, album_util.AlbumTracks]:
+class GetAlbumTracksResult(NamedTuple):
+    album: Album | None = None
+    tracks: album_util.AlbumTracks | None = None
+
+
+def get_album_tracks(album_id: str, album: Album | None = None) -> GetAlbumTracksResult:
     def msgproc_log(msg: str):
         msgproc.log(f"get_album_tracks {msg}")
-    msgproc_log(f"loading album [{album_id}] ...")
-    songs_available: bool = album is not None and album.getSongCount() > 0
-    loaded_album: Album = album if songs_available else try_get_album(album_id=album_id)
+    songs_available: bool = album is not None and (len(album.getSongs()) if album.getSongs() else 0) > 0
+    msgproc_log(f"loading album [{album_id}] (will be reloading via api: [{not songs_available}]) ...")
+    loaded_album: Album | None = album if songs_available else try_get_album(album_id=album_id)
     if not loaded_album:
         msgproc_log(f"no track infomation for album [{album_id}]!")
-        return None, None
+        return GetAlbumTracksResult(album=None, tracks=None)
     msgproc_log(f"album [{album_id}] loaded.")
-    album_cover_art_url: str = build_cover_art_url(item_id=loaded_album.getCoverArt())
+    album_cover_art_url: str | None = build_cover_art_url(item_id=loaded_album.getCoverArt())
     song_list: list[Song] = loaded_album.getSongs()
     sort_song_list_result: album_util.SortSongListResult = album_util.sort_song_list(song_list)
     result: list[Song] = sort_song_list_result.getSongList()
-    return loaded_album, album_util.AlbumTracks(
-        codec_set_by_path=sort_song_list_result.getCodecSetByPath(),
+    return GetAlbumTracksResult(
         album=loaded_album,
-        song_list=result,
-        art_uri=album_cover_art_url,
-        multi_codec_album=sort_song_list_result.getMultiCodecAlbum())
+        tracks=album_util.AlbumTracks(
+            codec_set_by_path=sort_song_list_result.getCodecSetByPath(),
+            album=loaded_album,
+            song_list=result,
+            art_uri=album_cover_art_url,
+            multi_codec_album=sort_song_list_result.getMultiCodecAlbum()))
 
 
 def get_albums(
@@ -586,8 +695,8 @@ def get_albums(
         fromYear=None,
         toYear=None) -> list[Album]:
     connector: Connector = connector_provider.get()
-    music_folder_id: str = config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID)
-    albumListResponse: Response[AlbumList]
+    music_folder_id: str | None = config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID)
+    albumListResponse: Response[AlbumList] | None = None
     if TagType.RECENTLY_ADDED_ALBUMS.query_type == query_type:
         albumListResponse = connector.getNewestAlbumList(
             size=size,
@@ -641,7 +750,7 @@ def get_albums(
             ltype=ListType.STARRED,
             size=size,
             offset=offset)
-    if not albumListResponse.isOk():
+    if albumListResponse is None or not albumListResponse.isOk():
         raise UtilException(f"Cannot execute query {query_type} "
                             f"for size {size} offset {offset}")
     return albumListResponse.getObj().getAlbums()
@@ -664,7 +773,7 @@ def load_artists_by_genre(genre: str, artist_offset: int, max_artists: int) -> l
             size=100,
             musicFolderId=config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID))
         if not album_list_response.isOk():
-            return set()
+            return []
         album_list: list[Album] = album_list_response.getObj().getAlbums()
         # exit when no data
         if (not album_list) or len(album_list) == 0:
@@ -678,14 +787,14 @@ def load_artists_by_genre(genre: str, artist_offset: int, max_artists: int) -> l
         for album in album_list:
             # increment offset for next search
             req_offset += 1
-            artist_id: str = album.getArtistId()
+            artist_id: str | None = album.getArtistId()
             if not artist_id:
                 msgproc.log(f"load_artists_by_genre skipping artist [{get_album_display_artist(album=album)}] (no artist_id)")
                 continue
             # avoid duplications
             if artist_id in artist_id_set:
                 continue
-            artist_name: str = get_album_display_artist(album=album)
+            artist_name: str | None = get_album_display_artist(album=album)
             msgproc.log(f"load_artists_by_genre adding [{artist_id}] [{artist_name}] ...")
             artist_list.append(ArtistIdNameCoverArt(
                 artist_id=artist_id,
@@ -694,7 +803,7 @@ def load_artists_by_genre(genre: str, artist_offset: int, max_artists: int) -> l
             artist_id_set.add(artist_id)
             if not cached:
                 cache_manager_provider.get().cache_element_value(
-                    ElementType.GENRE_ARTIST_LIST,
+                    ElementType.GENRE_ARTIST_LIST.name,
                     genre,
                     album.getId())
                 cached = True
@@ -711,59 +820,41 @@ def get_album_list_by_artist_genre(
         artist: Artist,
         genre_name: str) -> list[Album]:
     result: list[Album] = []
-    album_list: list[Album] = None
+    album_list: list[Album] | None = None
     offset: int = 0
-    while not album_list or len(album_list) == constants.subsonic_max_return_size:
+    while not album_list or len(album_list) == constants.Defaults.SUBSONIC_API_MAX_RETURN_SIZE.value:
         album_list_response: Response[AlbumList] = connector_provider.get().getAlbumList(
             ltype=ListType.BY_GENRE,
             offset=offset,
-            size=constants.subsonic_max_return_size,
+            size=constants.Defaults.SUBSONIC_API_MAX_RETURN_SIZE.value,
             genre=genre_name,
             musicFolderId=config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID))
         if not album_list_response.isOk():
             raise UtilException(f"Failed to load albums for "
                                 f"genre {genre_name} offset {offset}")
-        album_list: list[Album] = album_list_response.getObj().getAlbums()
+        album_list = album_list_response.getObj().getAlbums()
         current_album: Album
         for current_album in album_list if album_list and len(album_list) > 0 else []:
-            if artist.getName() in get_album_display_artist(album=current_album):
+            artist_name: str | None = artist.getName()
+            album_display_artist: str | None = get_album_display_artist(album=current_album)
+            if artist_name and album_display_artist and artist_name in album_display_artist:
                 result.append(current_album)
         offset += len(album_list)
     return result
 
 
-class ArtistsOccurrence:
-
-    def __init__(self, id: str, name: str):
-        self.__id = id
-        self.__name = name
-
-    @property
-    def artist_id(self) -> str:
-        return self.__id
-
-    @property
-    def artist_name(self) -> str:
-        return self.__name
+class ArtistsOccurrence(NamedTuple):
+    artist_id: str
+    artist_name: str
 
 
-class Contributor:
-
-    def __init__(self, role: str, artist_reference: ArtistsOccurrence):
-        self.__role: str = role
-        self.__artist_reference: ArtistsOccurrence = artist_reference
-
-    @property
-    def role(self) -> str:
-        return self.__role
-
-    @property
-    def artist_reference(self) -> ArtistsOccurrence:
-        return self.__artist_reference
+class Contributor(NamedTuple):
+    role: str
+    artist_reference: ArtistsOccurrence
 
 
 def get_album_artists_from_album(album: Album) -> list[dict[str, str]]:
-    return album.getItem().getListByName(constants.ItemKey.ARTISTS.value)
+    return album.getItem().getListByName(constants.ItemKey.ARTISTS.value, [])
 
 
 def get_album_artist_id_list_from_album(album: Album) -> list[str]:
@@ -774,14 +865,15 @@ def get_album_artist_name_list_from_album(album: Album) -> list[str]:
     return [x[constants.DictKey.NAME.value] for x in get_album_artists_from_album(album=album)]
 
 
-def __get_contributors_in_song_or_album(obj: Song | Album) -> list[ArtistsOccurrence]:
-    contributor_list: list[dict[str, str]] = obj.getItem().getListByName(constants.ItemKey.CONTRIBUTORS.value)
+def __get_contributors_in_song_or_album(obj: Song | Album) -> list[Contributor]:
+    contributor_list: list[dict[str, Any]] = obj.getItem().getListByName(constants.ItemKey.CONTRIBUTORS.value, [])
     result: list[Contributor] = []
-    current: dict[str, str]
+    #current: dict[str, Any]
     for current in contributor_list if contributor_list else []:
+        # check keys for role and artist exist in current dict
         if constants.DictKey.ROLE.value in current and constants.DictKey.ARTIST.value in current:
             role: str = current[constants.DictKey.ROLE.value]
-            artist_dict: dict[str, str] = current[constants.DictKey.ARTIST.value]
+            artist_dict: dict[str, str] | None = current.get(constants.DictKey.ARTIST.value)
             if not isinstance(artist_dict, dict):
                 raise UtilException(f"Item {constants.ItemKey.CONTRIBUTORS.value} does not contain the "
                                     f"{constants.DictKey.ARTIST.value} dict")
@@ -791,8 +883,8 @@ def __get_contributors_in_song_or_album(obj: Song | Album) -> list[ArtistsOccurr
             contributor: Contributor = Contributor(
                 role=role,
                 artist_reference=ArtistsOccurrence(
-                    id=artist_dict[constants.DictKey.ID.value],
-                    name=artist_dict[constants.DictKey.NAME.value]))
+                    artist_id=artist_dict[constants.DictKey.ID.value],
+                    artist_name=artist_dict[constants.DictKey.NAME.value]))
             result.append(contributor)
         else:
             raise UtilException(f"Item {constants.ItemKey.CONTRIBUTORS.value} does not contain the expected keys")
@@ -806,12 +898,14 @@ def get_artists_in_song_or_album_by_artist_type(obj: Song | Album, item_key: con
     valid_types: list[constants.ItemKey] = [constants.ItemKey.ARTISTS, constants.ItemKey.ALBUM_ARTISTS]
     if not item_key or item_key not in [constants.ItemKey.ARTISTS, constants.ItemKey.ALBUM_ARTISTS]:
         raise UtilException(f"item_key must be in [{valid_types}]")
-    artist_list: list[dict[str, str]] = obj.getItem().getListByName(item_key.value)
+    artist_list: list[dict[str, str]] = obj.getItem().getListByName(item_key.value, [])
     result: list[ArtistsOccurrence] = []
     current: dict[str, str]
     for current in artist_list if artist_list else []:
         if constants.DictKey.NAME.value in current and constants.DictKey.ID.value in current:
-            occ: ArtistsOccurrence = ArtistsOccurrence(current[constants.DictKey.ID.value], current[constants.DictKey.NAME.value])
+            occ: ArtistsOccurrence = ArtistsOccurrence(
+                artist_id=current[constants.DictKey.ID.value],
+                artist_name=current[constants.DictKey.NAME.value])
             result.append(occ)
         else:
             raise UtilException(f"Item {item_key.value} does not contain the expected keys")
@@ -822,10 +916,10 @@ def get_all_artists_in_album(album: Album, in_songs: bool = True) -> list[Artist
     occ_list: list[ArtistsOccurrence] = []
     artist_id_set: set[str] = set()
     # add id,name from album itself
-    artist_id: str = album.getArtistId()
-    artist_name: str = get_album_display_artist(album=album)
+    artist_id: str | None = album.getArtistId()
+    artist_name: str | None = get_album_display_artist(album=album)
     if artist_id and artist_name:
-        occ_list.append(ArtistsOccurrence(id=artist_id, name=artist_name))
+        occ_list.append(ArtistsOccurrence(artist_id=artist_id, artist_name=artist_name))
         artist_id_set.add(artist_id)
     lst: list[dict[str, str]] = get_album_artists_from_album(album)
     if not lst:
@@ -834,7 +928,9 @@ def get_all_artists_in_album(album: Album, in_songs: bool = True) -> list[Artist
     for current in lst:
         if ((constants.DictKey.NAME.value in current and constants.DictKey.ID.value in current)
                 and current[constants.DictKey.ID.value] not in artist_id_set):
-            occ_list.append(ArtistsOccurrence(id=current[constants.DictKey.ID.value], name=current[constants.DictKey.NAME.value]))
+            occ_list.append(ArtistsOccurrence(
+                artist_id=current[constants.DictKey.ID.value],
+                artist_name=current[constants.DictKey.NAME.value]))
             artist_id_set.add(current[constants.DictKey.ID.value])
     song_list: list[Song] = album.getSongs() if in_songs else []
     song: Song
@@ -855,6 +951,12 @@ def get_all_artists_in_album(album: Album, in_songs: bool = True) -> list[Artist
             if song_dict.artist_id not in artist_id_set:
                 occ_list.append(song_dict)
                 artist_id_set.add(song_dict.artist_id)
+        # contributors
+        song_contributors: list[SongContributor] = get_song_contributors(song=song)
+        for song_contributor in song_contributors:
+            if not song_contributor.artist_id in artist_id_set:
+                occ_list.append(ArtistsOccurrence(artist_id=song_contributor.artist_id, artist_name=song_contributor.artist_name))
+                artist_id_set.add(song_contributor.artist_id)
     return occ_list
 
 
@@ -904,20 +1006,20 @@ def get_authored_or_contributed_songs(album: Album, artist_id: str) -> list[Song
     return result
 
 
-def filter_out_artist_id(artist_list: list[ArtistsOccurrence], artist_id: str) -> list[ArtistsOccurrence]:
+def filter_out_artist_id(artist_list: list[ArtistsOccurrence], artist_id: str | None) -> list[ArtistsOccurrence]:
     result: list[ArtistsOccurrence] = []
     occ: ArtistsOccurrence
     for occ in artist_list:
-        if occ.artist_id != artist_id:
+        if artist_id is None or occ.artist_id != artist_id:
             result.append(occ)
     return result
 
 
 def get_album_date_for_sorting(album: Album) -> str:
-    result: str = album_util.get_formatted_album_original_release_date(album)
+    result: str | None = album_util.get_formatted_album_original_release_date(album)
     if not result:
         # fallback to date.
-        y: int = album.getYear()
+        y: int | None = album.getYear()
         if y and isinstance(y, int):
             # assume january 1st
             result = f"{y:04}-01-01"
@@ -1001,25 +1103,6 @@ class AlbumReleaseTypes:
     def key(self) -> str:
         return "/".join(self.__types)
 
-    @property
-    def empty(self) -> str:
-        return len(self.__types) == 0
-
-
-class ReleaseTypeAndCount:
-
-    def __init__(self, rt: AlbumReleaseTypes, count: int):
-        self.__rt: AlbumReleaseTypes = rt
-        self.__count: int = count
-
-    @property
-    def album_release_type(self) -> AlbumReleaseTypes:
-        return self.__rt
-
-    @property
-    def count(self) -> int:
-        return self.__count
-
 
 def compareAlbumReleaseTypes(left: AlbumReleaseTypes, right: AlbumReleaseTypes) -> int:
     left_str: str = left.key
@@ -1031,7 +1114,9 @@ def get_album_list_release_types(album_list: list[Album]) -> dict[str, int]:
     result: dict[str, int] = {}
     current: Album
     for current in album_list if album_list else []:
-        album_release_types: AlbumReleaseTypes = get_album_release_types(current)
+        album_release_types: AlbumReleaseTypes = get_album_release_types(
+            album=current,
+            print_function=None)
         key: str = album_release_types.key.lower()
         if key not in result:
             result[key] = 1
@@ -1044,9 +1129,9 @@ def release_type_to_album_list_label(
         release_type: str,
         album_count: int | None = None) -> str:
     if album_count is not None:
-        return f"Release Type: {release_type.title()} [{album_count}]"
+        return f"Release Type: {string_util.smart_title(release_type)} [{album_count}]"
     else:
-        return f"Release Type: {release_type.title()}"
+        return f"Release Type: {string_util.smart_title(release_type)}"
 
 
 def get_artists_by_same_name(artist: Artist) -> list[Artist]:
@@ -1076,9 +1161,9 @@ def album_has_release_types(album: Album) -> bool:
 
 def get_album_release_types(
         album: Album,
-        print_function: Callable[[str], None] = lambda x: msgproc.log(x)) -> AlbumReleaseTypes:
+        print_function: Callable[[str], None] | None = None) -> AlbumReleaseTypes:
     has_release_types: bool = album_has_release_types(album)
-    album_release_types: list[str] = (album.getItem().getByName(constants.ItemKey.RELEASE_TYPES.value)
+    album_release_types: list[str] | None = (album.getItem().getByName(constants.ItemKey.RELEASE_TYPES.value, [])
                                       if has_release_types
                                       else [])
     return AlbumReleaseTypes(
@@ -1086,7 +1171,7 @@ def get_album_release_types(
             value_list=album_release_types,
             print_function=print_function,
             album_id=album.getId(),
-            album_title=get_album_title(album),
+            album_title=get_album_name(album),
             album_artist=album.getArtist()))
 
 
@@ -1100,15 +1185,15 @@ def uncategorized_releases_only(release_types: dict[str, int]) -> bool:
     return "" in release_types
 
 
-def get_song_size(song: Song) -> str:
+def get_song_size(song: Song | PlaylistEntry) -> str | None:
     return song.getItem().getByName(constants.ItemKey.ITEM_SIZE.value)
 
 
 def get_album_replaygain(song_list: list[Song]) -> float | None:
-    album_rg: float = None
+    album_rg: float | None = None
     curr: Song
     for curr in song_list if song_list else []:
-        curr_album_rg: ReplayGain = get_song_replaygain(song=curr)
+        curr_album_rg: ReplayGain | None = get_song_replaygain(song=curr)
         # early exit with None if rg missing
         if curr_album_rg is None or curr_album_rg.album_gain is None:
             return None
@@ -1124,7 +1209,7 @@ def get_album_replaygain(song_list: list[Song]) -> float | None:
 
 
 def get_song_replaygain(song: Song) -> ReplayGain | None:
-    rg_dict: dict[str, float] = song.getItem().getByName(constants.ItemKey.SONG_REPLAYGAIN.value)
+    rg_dict: dict[str, float] | None = song.getItem().getByName(constants.ItemKey.SONG_REPLAYGAIN.value)
     if not rg_dict:
         return None
     # values
@@ -1133,27 +1218,27 @@ def get_song_replaygain(song: Song) -> ReplayGain | None:
     return ReplayGain(album_gain=a_g, track_gain=t_g)
 
 
-def get_explicit_status(obj: Album | Song) -> str:
+def get_explicit_status(obj: Album | Song) -> str | None:
     return obj.getItem().getByName(constants.ItemKey.EXPLICIT_STATUS.value)
 
 
 def get_explicit_status_display_value(
         explicit_status: str | None,
-        display_mode: constants.ExplicitDiplayMode = constants.ExplicitDiplayMode.SHORT) -> str:
+        display_mode: constants.ExplicitDisplayMode = constants.ExplicitDisplayMode.SHORT) -> str | None:
     if explicit_status is None:
         return None
     for v in constants.ExplicitStatus.__members__.values():
         explicit_info: constants._ExplicitStatusData = v.value
         if explicit_info.tag_value == explicit_status:
             return (explicit_info.display_value
-                    if display_mode == constants.ExplicitDiplayMode.SHORT
+                    if display_mode == constants.ExplicitDisplayMode.SHORT
                     else explicit_info.display_value_long)
     return None
 
 
 def append_something_to_album_title(
         current_albumtitle: str,
-        something: str,
+        something: str | None,
         album_entry_type: constants.AlbumEntryType,
         is_search_result: bool,
         container_config: constants.ConfigParam,
@@ -1178,7 +1263,7 @@ def append_something_to_album_title(
 
 def append_album_badge_to_album_title(
         current_albumtitle: str,
-        album_quality_badge: str,
+        album_quality_badge: str | None,
         album_entry_type: constants.AlbumEntryType,
         is_search_result: bool) -> str:
     return append_something_to_album_title(
@@ -1192,17 +1277,17 @@ def append_album_badge_to_album_title(
 
 
 def append_album_version_to_album_title(
-        current_albumtitle: str,
-        clean_album_title: str,
-        album_version: str,
+        current_album_name: str,
+        clean_album_name: str,
+        album_version: str | None,
         album_entry_type: constants.AlbumEntryType,
         is_search_result: bool) -> str:
     # don't append version if clean title ends with that already
-    if clean_album_title.endswith((f" ({album_version})", f" [{album_version}]")):
+    if clean_album_name.endswith((f" ({album_version})", f" [{album_version}]")):
         # do nothing, the clean title already contains the version
-       return current_albumtitle
+       return current_album_name
     return append_something_to_album_title(
-        current_albumtitle=current_albumtitle,
+        current_albumtitle=current_album_name,
         something=album_version,
         album_entry_type=album_entry_type,
         is_search_result=is_search_result,
@@ -1212,15 +1297,15 @@ def append_album_version_to_album_title(
 
 
 def append_explicit_if_needed(current_albumtitle: str, album: Album) -> str:
-    explicit_status: str = get_explicit_status(album)
+    explicit_status: str | None = get_explicit_status(album)
     if (explicit_status is not None
             and len(explicit_status) > 0):
         if config.get_config_param_as_bool(constants.ConfigParam.DUMP_EXPLICIT_STATUS):
             msgproc.log(f"Explicit status is [{explicit_status}] for album [{album.getId()}] "
-                        f"[{get_album_title(album)}] "
+                        f"[{get_album_name(album)}] "
                         f"by [{get_album_display_artist(album=album)}]")
         # find match ...
-        display_value: str = get_explicit_status_display_value(explicit_status)
+        display_value: str | None = get_explicit_status_display_value(explicit_status)
         explicit_expression = display_value if display_value else explicit_status
         return f"{current_albumtitle} [{explicit_expression}]"
     return current_albumtitle
@@ -1237,28 +1322,12 @@ def append_number_of_tracks_to_album_title(
     return result
 
 
-def get_genres_from_album(album: Album) -> list[str]:
-    lst: list[str] = []
-    data_list: list[dict[str, Any]] = album.getItem().getByName(
-        constants.ItemKey.GENRES.value,
-        [])
-    itm: dict[str, Any]
-    for itm in data_list:
-        genre: str = itm.get(constants.DictKey.NAME.value, None)
-        if genre and len(genre) > 0:
-            lst.append(genre)
-    return lst
-
-
 def get_disc_titles_from_album(album: Album) -> list[DiscTitle]:
     lst: list[DiscTitle] = []
-    disc_title_list: list[dict[str, Any]] = album.getItem().getByName(
-        constants.ItemKey.DISC_TITLES.value,
-        [])
-    dt: dict[str, Any]
-    for dt in disc_title_list:
+    disc_title_list: list[dict[str, Any]] | None = album.getItem().getByName(constants.ItemKey.DISC_TITLES.value, [])
+    for dt in disc_title_list if disc_title_list else []:
         disc_n: int = dt[constants.DictKey.DISC.value] if constants.DictKey.DISC.value in dt else len(lst) + 1
-        disc_t: int = dt.get(constants.DictKey.TITLE.value, f"Disc {disc_n}")
+        disc_t: str = dt.get(constants.DictKey.TITLE.value, f"Disc {disc_n}")
         disc_title: DiscTitle = DiscTitle(disc_n, disc_t)
         lst.append(disc_title)
     return lst
@@ -1267,7 +1336,6 @@ def get_disc_titles_from_album(album: Album) -> list[DiscTitle]:
 def get_disc_titles_from_album_as_dict(album: Album) -> dict[int, str]:
     res: dict[int, str] = {}
     lst: list[DiscTitle] = get_disc_titles_from_album(album)
-    dt: DiscTitle
     for dt in lst:
         if dt.disc_num not in res:
             res[dt.disc_num] = dt.title
@@ -1277,8 +1345,8 @@ def get_disc_titles_from_album_as_dict(album: Album) -> dict[int, str]:
 def append_cached_mb_id_to_artist_entry_name_if_allowed(entry_name: str, artist_id: str) -> str:
     if config.get_config_param_as_bool(constants.ConfigParam.SHOW_ARTIST_MB_ID):
         # see if we have it cached.
-        artist_metadata: persistence.ArtistMetadata = persistence.get_artist_metadata(artist_id=artist_id)
-        artist_mb_id: str = artist_metadata.artist_musicbrainz_id if artist_metadata else None
+        artist_metadata: persistence.ArtistMetadata | None = persistence.get_artist_metadata(artist_id=artist_id)
+        artist_mb_id: str | None = artist_metadata.artist_musicbrainz_id if artist_metadata else None
         if artist_mb_id:
             if config.get_config_param_as_bool(constants.ConfigParam.DUMP_ACTION_ON_MB_ALBUM_CACHE):
                 msgproc.log(f"Found mbid for artist_id [{artist_id}] -> [{artist_mb_id}]")
@@ -1302,10 +1370,13 @@ def append_mb_id_to_artist_entry_name_if_allowed(entry_name: str, artist_mb_id: 
 def append_genre_to_artist_entry_name_if_allowed(
         entry_name: str,
         album: Album,
-        config_getter: Callable[[], bool]) -> str:
+        config_getter: Callable[[], bool],
+        album_metadata: AlbumMetadata | None = None) -> str:
     result: str = entry_name
     if config_getter():
-        genres: list[str] = album.getGenres()
+        genres: list[str] = get_album_genres(
+            album=album,
+            album_metadata=album_metadata)
         if genres and len(genres) > 0:
             result = f"{result} [{', '.join(genres)}]"
     return result
@@ -1349,7 +1420,7 @@ def get_album_musicbrainz_id(album: Album) -> str | None:
     return album.getItem().getByName(constants.ItemKey.MUSICBRAINZ_ID.value) if album else None
 
 
-def __parse_flexible(ts_str: str) -> datetime.datetime:
+def __parse_flexible(ts_str: str) -> datetime.datetime | None:
     if not ts_str:
         return None
     # Clean up whitespace and handle bytes if necessary
@@ -1412,14 +1483,14 @@ def get_song_starred(song: Song) -> datetime.datetime | None:
 
 
 def get_item_timestamp(
-        obj: Album | Song,
+        obj: Artist | Album | Song | None,
         item_key: constants.ItemKey,
         item_id_extractor: Callable[[Any], str]) -> datetime.datetime | None:
+    v: Any = obj.getItem().getByName(item_key.value) if obj else None
     try:
-        v: Any = obj.getItem().getByName(item_key.value) if obj else None
         as_str = v.decode('utf-8') if isinstance(v, bytes) else v
         return __parse_flexible(as_str) if as_str else None
-    except Exception as ex:
+    except Exception as ex:  # noqa: BLE001
         msgproc.log(f"get_item_timestamp for item [{item_id_extractor(obj)}] [{v}] "
                     f"could not be converted due to [{type(ex)}] [{ex}]")
 
@@ -1432,44 +1503,276 @@ def get_artist_musicbrainz_id(artist: Artist) -> str | None:
     return artist.getItem().getByName(constants.ItemKey.MUSICBRAINZ_ID.value) if artist else None
 
 
-def get_artist_cover_art(artist: Artist) -> str | None:
+def get_artist_cover_art(artist: Artist | ArtistListItem | SimilarArtist) -> str | None:
+    if artist is None or isinstance(artist, (ArtistListItem, SimilarArtist)):
+        return None
     if config.get_config_param_as_bool(constants.ConfigParam.ALLOW_ARTIST_COVER_ART):
         return artist.getItem().getByName(constants.ItemKey.COVER_ART.value) if artist else None
     else:
         return None
 
 
-def get_album_title(album: Album) -> str:
+def get_album_name(album: Album) -> str:
     strip_version: bool = config.get_config_param_as_bool(constants.ConfigParam.STRIP_VERSION_FROM_TITLE)
     if not strip_version:
-        return album.getTitle()
-    return __get_album_clean_title(album=album)
+        return album.getName()
+    return _get_album_clean_name(album=album)
 
 
-def get_album_with_version(album: Album) -> str:
-    title: str = get_album_title(album)
+def get_album_with_version(album: Album) -> str | None:
+    title: str | None = get_album_name(album)
     version: str | None = get_album_version(album)
-    if not version:
+    if title and version:
+        return f"{title} ({version})"
+    elif title:
         return title
-    return f"{title} ({version})"
+    return None
 
 
-def __get_album_clean_title(album: Album) -> str:
-    return __get_album_clean_title_raw(album_title=album.getTitle(), album_version=get_album_version(album))
+def _get_album_clean_name(album: Album) -> str:
+    return _get_album_clean_name_raw(album_name=album.getName(), album_version=get_album_version(album))
 
 
-def __get_album_clean_title_raw(album_title: str, album_version: str | None) -> str:
+def _get_album_clean_name_raw(album_name: str, album_version: str | None) -> str:
     if not album_version:
-        return album_title
+        # just return it
+        return album_name
+    # album_version not empty now
     # This matches either [version] or (version) at the end of the string
     # \[|\( matches either [ or (
     # \]|\) matches either ] or )
     pattern = rf"\s*[\[\(]{re.escape(album_version)}[\]\)]$| \s*- {re.escape(album_version)}$"
-    return re.sub(pattern, "", album_title).strip()
+    return re.sub(pattern, "", album_name).strip()
 
 
 def get_album_version(album: Album) -> str | None:
     return album.getItem().getByName(constants.ItemKey.VERSION.value) if album else None
+
+
+def get_album_genres(album: Album, album_metadata: AlbumMetadata | None = None) -> list[str]:
+    def msgproc_log(msg: str):
+        msgproc.log(f"get_album_genres {msg}")
+    res: list[str] = album.getGenres() if album else []
+    single: str | None = album.getGenre() if album else None
+    if single and not single in res:
+        res.append(single)
+    mapping_dict: dict[str, Any] = mapping.mapping_manager.genres_mapping
+    # process by album artist
+    album_artist: str | None = album.getArtist() if album else None
+    album_mb_id: str | None = get_album_musicbrainz_id(album=album)
+    artist_mb_id: str | None = album_metadata.album_artist_musicbrainz_id if album_metadata else None
+    if album_artist:
+        # see if we have a mapping for this artist
+        by_album_artist: dict[str, Any] = mapping._as_dict(mapping_dict.get("by_album_artist", {}))
+        artist_mapping: dict[str, Any] = mapping._as_dict(by_album_artist.get(album_artist, {}))
+        set_genres: list[str] = mapping._as_str_list(artist_mapping.get(mapping.Verb.SET.value, []))
+        unset_genres: list[str] = mapping._as_str_list(artist_mapping.get(mapping.Verb.UNSET.value, []))
+        res = _apply_set_unset_lists(
+            album=album,
+            curr_res=res,
+            descriptive_value_type="genre",
+            descriptive_id_key="artist",
+            value=album_artist,
+            to_set=set_genres,
+            to_unset=unset_genres)
+    res = _apply_mapping_by_id_in_section(
+        album=album,
+        curr_res=res,
+        mapping_dict=mapping_dict,
+        section_key="by_album_mb_id",
+        descriptive_value_type="genre",
+        id_key="musicbrainz_id",
+        value=album_mb_id)
+    res = _apply_mapping_by_id_in_section(
+        album=album,
+        curr_res=res,
+        mapping_dict=mapping_dict,
+        section_key="by_artist_mb_id",
+        descriptive_value_type="genre",
+        id_key="musicbrainz_id",
+        value=artist_mb_id)
+    return sorted(set(res))
+
+
+def _apply_mapping_by_id_in_section(
+        album: Album,
+        curr_res: list[str],
+        mapping_dict: dict[str, Any],
+        section_key: str,
+        descriptive_value_type: str,
+        id_key: str,
+        value: str | None) -> list[str]:
+    res: list[str] = list(curr_res) if curr_res else []
+    if not value:
+        return res
+    section: dict[str, Any] = mapping._as_dict(mapping_dict.get(section_key, {}))
+    v: Any
+    for v in section.values():
+        entry: dict[str, Any] = mapping._as_dict(v)
+        curr_id: str | None = entry.get(id_key, None)
+        if not curr_id or value != curr_id:
+            continue
+        to_set: list[str] = mapping._as_str_list(entry.get(mapping.Verb.SET.value, []))
+        to_unset: list[str] = mapping._as_str_list(entry.get(mapping.Verb.UNSET.value, []))
+        res = _apply_set_unset_lists(
+            album=album,
+            curr_res=res,
+            descriptive_value_type=descriptive_value_type,
+            descriptive_id_key=id_key,
+            value=value,
+            to_set=to_set,
+            to_unset=to_unset)
+    return res
+
+
+def _apply_set_unset_lists(
+        album: Album,
+        curr_res: list[str],
+        descriptive_value_type: str,
+        descriptive_id_key: str,
+        value: str,
+        to_set: Any,
+        to_unset: Any) -> list[str]:
+    def msgproc_log(msg: str):
+        msgproc.log(f"_apply_set_unset_lists {msg}")
+    verbose: bool = config.get_verbose_logging()
+    res: list[str] = list(curr_res)
+    for g in mapping._as_str_list(to_set):
+        if g not in res:
+            if verbose:
+                msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
+                            f"we add {descriptive_value_type} [{g}] by {descriptive_id_key} [{value}]")
+            res.append(g)
+    for g in mapping._as_str_list(to_unset):
+        if g in res:
+            if verbose:
+                msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
+                            f"we remove {descriptive_value_type} [{g}] by {descriptive_id_key} [{value}]")
+            res.remove(g)
+    return res
+
+
+def _get_value_list(from_dict: Any, dict_key: str = "value", default_single_value: str | None = None) -> list[str]:
+    entry: dict[str, Any] = mapping._as_dict(from_dict)
+    if dict_key not in entry:
+        if default_single_value is None or len(default_single_value) == 0:
+            return []
+        return [default_single_value]
+    return mapping._as_str_list(entry.get(dict_key, None))
+
+
+def get_album_groupings(album: Album, album_metadata: AlbumMetadata | None = None) -> list[str]:
+    def msgproc_log(msg: str):
+        msgproc.log(f"get_album_groupings {msg}")
+    verbose: bool = config.get_verbose_logging()
+    res: list[str] = album.getItem().getListByName(constants.ItemKey.GROUPINGS.value, []) if album else []
+    mapping_dict: dict[str, Any] = mapping.mapping_manager.groupings_mapping
+    # by album musicbrainz id
+    album_mb_id: str | None = get_album_musicbrainz_id(album=album)
+    for k, raw_curr_dict in mapping_dict.items():
+        curr_dict: dict[str, Any] = mapping._as_dict(raw_curr_dict)
+        key_values: list[str] = _get_value_list(from_dict=curr_dict, dict_key="value", default_single_value=k)
+        set_section: dict[str, Any] = mapping._as_dict(curr_dict.get(mapping.Verb.SET.value, {}))
+        unset_section: dict[str, Any] = mapping._as_dict(curr_dict.get(mapping.Verb.UNSET.value, {}))
+        # remove unconditionally, no matter the album musicbrainz id
+        remove_unconditionally: bool = bool(unset_section.get("unconditionally", False))
+        if remove_unconditionally:
+            for key_value in key_values:
+                if key_value in res:
+                    if verbose:
+                        msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
+                                    f"we remove [{key_value}] unconditionally")
+                    res.remove(key_value)
+        if album_mb_id:
+            # apply mapping if any is relevant
+            if album_mb_id in mapping._as_dict(set_section.get("album_by_mbid", {})).values():
+                for key_value in key_values:
+                    if not key_value in res:
+                        if verbose:
+                            msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
+                                        f"we add [{key_value}]")
+                        res.append(key_value)
+            if album_mb_id in mapping._as_dict(unset_section.get("album_by_mbid", {})).values():
+                for key_value in key_values:
+                    if key_value in res:
+                        if verbose:
+                            msgproc_log(f"for album [{album.getId()}] [{album.getName()}] "
+                                        f"we remove [{key_value}]")
+                        res.remove(key_value)
+    # a new cycle by title, version ...
+    for k, raw_tv_curr_dict in mapping_dict.items():
+        tv_curr_dict: dict[str, Any] = mapping._as_dict(raw_tv_curr_dict)
+        tv_key_values: list[str] = _get_value_list(from_dict=tv_curr_dict, dict_key="value", default_single_value=k)
+        tv_set_section: dict[str, Any] = mapping._as_dict(tv_curr_dict.get(mapping.Verb.SET.value, {}))
+        tv_unset_section: dict[str, Any] = mapping._as_dict(tv_curr_dict.get(mapping.Verb.UNSET.value, {}))
+        # positive matches?
+        match_list: list[Any] = mapping._as_list(tv_set_section.get("match", []))
+        match: Any
+        for match in match_list:
+            _apply_match(
+                to_apply=tv_key_values,
+                current_values=res,
+                album=album,
+                mapping_verb=mapping.Verb.SET,
+                match_dict=match,
+                album_metadata=album_metadata)
+        # negative matches?
+        neg_match_list: list[Any] = mapping._as_list(tv_unset_section.get("match", []))
+        for match in neg_match_list:
+            _apply_match(
+                to_apply=tv_key_values,
+                current_values=res,
+                album=album,
+                mapping_verb=mapping.Verb.UNSET,
+                match_dict=match,
+                album_metadata=album_metadata)
+    return list(set(res))
+
+
+def _apply_match(
+        to_apply: list[str],
+        current_values: list[str],
+        album: Album,
+        mapping_verb: mapping.Verb,
+        match_dict: Any,
+        album_metadata: AlbumMetadata | None = None):
+    match_obj: mapping.Match | None = mapping.to_match(mapping_dict=match_dict)
+    # if match_obj is None, we just skip it
+    if not match_obj:
+        msgproc.log(f"_apply_match cannot convert [{match_dict}]")
+        # nothing to do
+        return
+    to_apply_list: list[str] = mapping._as_str_list(to_apply)
+    what_list: list[str] = match_obj.what
+    what: str
+    for what in what_list:
+        against: list[str] = []
+        if "album_name" == what:
+            t: str | None = album.getName()
+            if t is not None and len(t) > 0:
+                against.append(t)
+        elif "album_version" == what:
+            v: str | None = get_album_version(album=album)
+            if v is not None and len(v) > 0:
+                against.append(v)
+        elif "album_label" == what:
+            against.extend(get_album_record_label_names(album=album, skip_mapping=True))
+        elif "album_comment" == what and album_metadata is not None:
+            # get comment if available
+            comment: str | None = album_metadata.album_comment
+            if comment is not None and len(comment) > 0:
+                against.append(comment)
+        for curr in against:
+            if match_obj.evaluate(against=curr):
+                # execute action according to verb
+                if mapping.Verb.SET == mapping_verb:
+                    for curr_k in to_apply_list:
+                        if not curr_k in current_values:
+                            current_values.append(curr_k)
+                elif mapping.Verb.UNSET == mapping_verb:
+                    for curr_k in to_apply_list:
+                        if curr_k in current_values:
+                            current_values.remove(curr_k)
 
 
 def _split_album_version(version: str) -> list[str]:
@@ -1502,8 +1805,8 @@ def get_album_played(album: Album) -> str | None:
     return album.getItem().getByName(constants.ItemKey.PLAYED.value) if album else None
 
 
-def get_playlist_entry_display_artist(playlist_entry: PlaylistEntry) -> str:
-    display_artist: str = (playlist_entry.getItem().getByName(constants.ItemKey.DISPLAY_ARTIST.value)
+def get_playlist_entry_display_artist(playlist_entry: PlaylistEntry) -> str | None:
+    display_artist: str | None = (playlist_entry.getItem().getByName(constants.ItemKey.DISPLAY_ARTIST.value)
                            if playlist_entry
                            else None)
     if not display_artist:
@@ -1512,40 +1815,43 @@ def get_playlist_entry_display_artist(playlist_entry: PlaylistEntry) -> str:
     return display_artist
 
 
-def get_song_display_artist(song: Song) -> str:
-    display_artist: str = song.getItem().getByName(constants.ItemKey.DISPLAY_ARTIST.value) if song else None
+def get_song_display_artist(song: Song) -> str | None:
+    display_artist: str | None = song.getItem().getByName(constants.ItemKey.DISPLAY_ARTIST.value) if song else None
     if not display_artist:
         # fallback to artist
         display_artist = song.getArtist()
     return display_artist
 
 
-def get_song_bit_depth(song: Song) -> int:
+def get_song_bit_depth(song: Song | PlaylistEntry) -> int | None:
     return song.getItem().getByName(constants.ItemKey.BIT_DEPTH.value) if song else None
 
 
-def get_song_sampling_rate(song: Song) -> int:
+def get_song_sampling_rate(song: Song | PlaylistEntry) -> int | None:
     return song.getItem().getByName(constants.ItemKey.SAMPLING_RATE.value) if song else None
 
 
-def get_song_channel_count(song: Song) -> int:
+def get_song_channel_count(song: Song | PlaylistEntry) -> int | None:
     return song.getItem().getByName(constants.ItemKey.CHANNEL_COUNT.value) if song else None
 
 
-def get_song_is_dir(song: Song) -> bool:
-    return song.getItem().getByName(constants.ItemKey.SONG_IS_DIR.value) if song else None
+def get_song_is_dir(song: Song, default_value: bool = False) -> bool:
+    v: str | None = song.getItem().getByName(constants.ItemKey.SONG_IS_DIR.value) if song else None
+    if v is None:
+        return default_value
+    return bool(v)
 
 
-def get_song_comment(song: Song) -> str:
+def get_song_comment(song: Song) -> str | None:
     return song.getItem().getByName(constants.ItemKey.SONG_COMMENT.value) if song else None
 
 
-def get_song_display_album_artist(song: Song) -> str:
+def get_song_display_album_artist(song: Song) -> str | None:
     return song.getItem().getByName(constants.ItemKey.DISPLAY_ALBUM_ARTIST.value) if song else None
 
 
-def get_album_display_artist(album: Album) -> str:
-    display_artist: str = album.getItem().getByName(constants.ItemKey.DISPLAY_ARTIST.value) if album else None
+def get_album_display_artist(album: Album) -> str | None:
+    display_artist: str | None = album.getItem().getByName(constants.ItemKey.DISPLAY_ARTIST.value) if album else None
     if not display_artist:
         # fallback to artist
         display_artist = album.getArtist()
@@ -1561,48 +1867,87 @@ def get_media_type(obj: Song | Album | Artist) -> str | None:
 
 
 def get_artist_sort_name(artist: Artist) -> str | None:
-    return artist.getItem().getByName(constants.ItemKey.SORT_NAME.value) if artist else None
+    sort_name: str | None = artist.getItem().getByName(constants.ItemKey.SORT_NAME.value) if artist else None
+    if sort_name is not None and len(sort_name) > 0:
+        return sort_name
+    # fallback to name
+    return artist.getName()
 
 
 def get_album_sort_name(album: Album) -> str | None:
-    return album.getItem().getByName(constants.ItemKey.SORT_NAME.value) if album else None
+    sort_name: str | None = album.getItem().getByName(constants.ItemKey.SORT_NAME.value) if album else None
+    if sort_name is not None and len(sort_name) > 0:
+        return sort_name
+    # fallback to name
+    return album.getName()
 
 
-def get_album_record_label_names(album: Album) -> list[str]:
-    result: list[str] = []
-    rl: list[dict[str, str]] = album.getItem().getListByName(constants.ItemKey.RECORD_LABELS.value) if album else None
+def get_album_record_label_names(album: Album, skip_mapping: bool = False) -> list[str]:
+    #verbose: bool = config.get_verbose_logging()
+    def msgproc_log(msg: str):
+        msgproc.log(f"get_album_record_label_names {msg}")
+    res: list[str] = []
+    rl: list[dict[str, str]] = album.getItem().getListByName(constants.ItemKey.RECORD_LABELS.value, []) if album else []
     current: dict[str, str]
     for current in rl:
         if constants.DictKey.NAME.value in current:
-            result.append(current[constants.DictKey.NAME.value])
-    return result
+            res.append(current[constants.DictKey.NAME.value])
+    # mapping
+    mapping_dict: dict[str, Any] = mapping.mapping_manager.labels_mapping if (not skip_mapping and album) else {}
+    curr_dict: dict[str, Any]
+    for raw_curr_dict in mapping_dict.values():
+        curr_dict = mapping._as_dict(raw_curr_dict)
+        key_values: list[str] = _get_value_list(from_dict=curr_dict, dict_key="value")
+        set_section: dict[str, Any] = mapping._as_dict(curr_dict.get(mapping.Verb.SET.value, {}))
+        unset_section: dict[str, Any] = mapping._as_dict(curr_dict.get(mapping.Verb.UNSET.value, {}))
+        # positive matches?
+        match_list: list[Any] = mapping._as_list(set_section.get("match", []))
+        for match in match_list:
+            _apply_match(
+                to_apply=key_values,
+                current_values=res,
+                album=album,
+                mapping_verb=mapping.Verb.SET,
+                match_dict=match)
+        # negative matches?
+        neg_match_list: list[Any] = mapping._as_list(unset_section.get("match", []))
+        for match in neg_match_list:
+            _apply_match(
+                to_apply=key_values,
+                current_values=res,
+                album=album,
+                mapping_verb=mapping.Verb.UNSET,
+                match_dict=match)
+    return sorted(set(res))
 
 
-def get_artist_roles(artist: Artist) -> list[str]:
-    return artist.getItem().getListByName(constants.ItemKey.ROLES.value) if artist else []
+def get_artist_roles(artist: Artist | ArtistListItem) -> list[str]:
+    if artist is None or isinstance(artist, ArtistListItem):
+        return []
+    return artist.getItem().getListByName(constants.ItemKey.ROLES.value, []) if artist else []
 
 
 def get_artists_from_album(
         album: Album,
         item_key: constants.ItemKey = constants.ItemKey.ARTISTS,
         allow_duplicate_artist_id: bool = True) -> list[ArtistFromAlbum]:
-    lst: list[dict[str, str]] = album.getItem().getListByName(item_key.value) if album else []
+    lst: list[dict[str, str]] = album.getItem().getListByName(item_key.value, []) if album else []
     # check for duplicates
     res: list[ArtistFromAlbum] = []
     d: dict[str, str]
     id_set: set[str] = set()
     for d in lst:
-        artist_id: str = d.get(constants.DictKey.ID.value, None)
-        artist_name: str = d.get(constants.DictKey.NAME.value, None)
+        artist_id: str | None = d.get(constants.DictKey.ID.value, None)
+        artist_name: str | None = d.get(constants.DictKey.NAME.value, None)
         if not artist_id or not artist_name:
             raise UtilException(f"get_artists_from_album album_id [{album.getId()}] "
-                                f"[{get_album_title(album)}] by [{album.getArtist()}] "
+                                f"[{get_album_name(album)}] by [{album.getArtist()}] "
                                 f"{item_key.value} keys "
                                 f"[{constants.DictKey.ID.value}, {constants.DictKey.NAME.value}] must be set")
         if (artist_id in id_set) and not allow_duplicate_artist_id:
             # skip, duplicate
             msgproc.log(f"get_artists_from_album album_id [{album.getId()}] "
-                        f"[{get_album_title(album)}] by [{album.getArtist()}] "
+                        f"[{get_album_name(album)}] by [{album.getArtist()}] "
                         f"duplicate artist_id [{artist_id}] "
                         f"name from discarded entry [{artist_name}]")
             continue
@@ -1614,27 +1959,30 @@ def get_artists_from_album(
 
 
 def get_album_moods(album: Album) -> list[str]:
-    return album.getItem().getListByName(constants.ItemKey.MOODS.value) if album else []
+    return album.getItem().getListByName(constants.ItemKey.MOODS.value, []) if album else []
 
 
 def get_song_moods(song: Song) -> list[str]:
-    return song.getItem().getListByName(constants.ItemKey.MOODS.value) if song else []
+    return song.getItem().getListByName(constants.ItemKey.MOODS.value, []) if song else []
 
 
-def get_docroot_base_url() -> str:
-    host_port: str = (os.environ.get("UPMPD_UPNPHOSTPORT", None))
-    doc_root: str = (os.environ.get("UPMPD_UPNPDOCROOT", None))
+def get_docroot_base_url() -> str | None:
+    host_port: str | None = os.environ.get("UPMPD_UPNPHOSTPORT", None)
+    doc_root: str | None = os.environ.get("UPMPD_UPNPDOCROOT", None)
     if not host_port or not doc_root:
         return None
     return f"http://{host_port}"
 
 
 def compose_docroot_url(right: str) -> str:
-    doc_root_base_url: str = get_docroot_base_url()
-    return f"{doc_root_base_url}/{right}" if doc_root_base_url else None
+    doc_root_base_url: str | None = get_docroot_base_url()
+    if doc_root_base_url:
+        # too late. We expect docroot to be set if we are here
+        raise config.ConfigurationException("doc_root_base_url cannot be empty")
+    return f"{doc_root_base_url}/{right}"
 
 
-def match_supported_image_type_by_name(file_name: str) -> constants.SupportedImageType:
+def match_supported_image_type_by_name(file_name: str) -> constants.SupportedImageType | None:
     if not file_name:
         return None
     file_name_lower: str = file_name.lower()
@@ -1647,7 +1995,9 @@ def match_supported_image_type_by_name(file_name: str) -> constants.SupportedIma
     return None
 
 
-def match_supported_image_type_by_content_type(content_type: str) -> constants.SupportedImageType:
+def match_supported_image_type_by_content_type(content_type: str | None) -> constants.SupportedImageType | None:
+    if not content_type:
+        return None
     s: constants.SupportedImageType
     for s in constants.SupportedImageType:
         ct: str
@@ -1658,12 +2008,14 @@ def match_supported_image_type_by_content_type(content_type: str) -> constants.S
 
 
 def build_cover_art_url(
-        item_id: str,
+        item_id: str | None,
         force_save: bool = False,
-        force_final_url: bool = False) -> str:
+        force_final_url: bool = False) -> str | None:
+    if not item_id:
+        return None
     start: float = time.time()
     if force_final_url or not config.get_config_param_as_bool(constants.ConfigParam.ENABLE_COVER_ART_INTERMEDIATE_URL):
-        cover_art_url: str = __build_cover_art_url(item_id=item_id, force_save=force_save)
+        cover_art_url: str | None = __build_cover_art_url(item_id=item_id, force_save=force_save)
         elapsed: float = time.time() - start
         if config.get_verbose_logging():
             msgproc.log(f"build_cover_art_url for item_id [{item_id}] total elapsed [{elapsed:.3f}]")
@@ -1676,11 +2028,11 @@ def build_cover_art_url(
 
 
 def __validate_image_caching_enabled() -> bool:
-    return (config.getWebServerDocumentRoot() and
+    return ((config.getWebServerDocumentRoot() is not None) and
             config.get_config_param_as_bool(constants.ConfigParam.ENABLE_IMAGE_CACHING))
 
 
-def __build_cover_art_url(item_id: str, force_save: bool = False) -> str:
+def __build_cover_art_url(item_id: str, force_save: bool = False) -> str | None:
     if not item_id or config.get_config_param_as_bool(constants.ConfigParam.DEFEAT_COVER_ART_URL):
         return None
     cover_art_url: str = connector_provider.get().buildCoverArtUrl(item_id=item_id)
@@ -1698,22 +2050,21 @@ def __build_cover_art_url(item_id: str, force_save: bool = False) -> str:
         if verbose:
             msgproc.log(f"__build_cover_art_url ensured directory [{images_cached_dir}] "
                         f"exists in [{ensure_directory_elapsed:.3f}]")
-        exists: str = False
+        exists: bool = False
         matching_files: list[str] = []
         cached_file_name: str = item_id
-        cached_file_path: str = os.path.join(images_cached_dir, item_id)
+        cached_file_path: str | None = os.path.join(images_cached_dir, item_id)
         item_id_ext: str = os.path.splitext(cached_file_path)[1]
         if item_id_ext:
             # cached_file_path has extension, we convert that to lower case
             item_id_ext = item_id_ext.lower()
-        item_id_with_ext: str = cached_file_path if item_id_ext else None
+        item_id_with_ext: str | None = cached_file_path if item_id_ext else None
         if not item_id_with_ext:
             # item_id does not have an extension
             matching_files = __match_images_only(glob.glob(f"{cached_file_path}.*"))
             if matching_files and len(matching_files) > 0:
                 item_id_with_ext = os.path.basename(matching_files[0])
                 # remove other matching_files files ...
-                to_remove: str
                 for to_remove in matching_files[1:]:
                     msgproc.log(f"__build_cover_art_url removing spurious file [{to_remove}] ...")
                     os.remove(to_remove)
@@ -1730,19 +2081,18 @@ def __build_cover_art_url(item_id: str, force_save: bool = False) -> str:
             # file does not exist or must be saved
             if exists and force_save:
                 # remove matching_files
-                to_remove: str
                 for to_remove in matching_files:
                     try:
                         os.remove(to_remove)
-                    except Exception as ex:
+                    except Exception as ex:  # noqa: BLE001
                         msgproc.log(f"__build_cover_art_url failed to remove [{to_remove}] due to [{type(ex)}] [{ex}]")
             try:
                 read_start: float = time.time()
                 response = requests.get(cover_art_url, headers=config.get_custom_headers())
-                content_type = response.headers.get('content-type')
-                file_type: str = mimetypes.guess_all_extensions(content_type)
+                content_type: str | None = response.headers.get('content-type')
+                file_type: list[str] = mimetypes.guess_all_extensions(content_type) if content_type else []
                 # if file_type is "application/json", we probably have a failure
-                ct_match: constants.SupportedImageType = match_supported_image_type_by_content_type(content_type)
+                ct_match: constants.SupportedImageType | None = match_supported_image_type_by_content_type(content_type)
                 valid_file_type: bool = ct_match is not None
                 read_elapsed: float = time.time() - read_start
                 if verbose:
@@ -1753,29 +2103,29 @@ def __build_cover_art_url(item_id: str, force_save: bool = False) -> str:
                                 f"valid -> [{valid_file_type}] "
                                 f"in [{read_elapsed:.3f}]")
                 if valid_file_type:
-                    item_id_ext: str = os.path.splitext(cached_file_path)[1]
+                    item_id_ext = os.path.splitext(cached_file_path)[1]
                     # is cached_file_path without extension?
                     if item_id_ext is None or len(item_id_ext) == 0:
                         if file_type and len(file_type) > 0:
                             cached_file_name = cached_file_name + file_type[0]
                             item_id_with_ext = cached_file_name
-                            cached_file_path: str = os.path.join(images_cached_dir, cached_file_name)
+                            cached_file_path = os.path.join(images_cached_dir, cached_file_name)
                         else:
                             # we cannot save!
                             cached_file_path = None
                     else:
-                        cached_file_path: str = os.path.join(images_cached_dir, cached_file_name)
+                        cached_file_path = os.path.join(images_cached_dir, cached_file_name)
                         item_id_with_ext = item_id
                     if cached_file_path:
                         img_data: bytes = response.content
                         with open(cached_file_path, 'wb') as handler:
                             handler.write(img_data)
                         serve_local = True
-            except Exception as ex:
+            except Exception as ex:  # noqa: BLE001
                 msgproc.log(f"__build_cover_art_url could not save file [{cached_file_path}] due to [{type(ex)}] [{ex}]")
         # can we serve the local file?
         if serve_local:
-            cached_image_url: str = __build_image_path_as_list(item_id_with_ext=item_id_with_ext)
+            cached_image_url: str | None = __build_image_path_as_list(item_id_with_ext=item_id_with_ext) if item_id_with_ext else None
             save_elapsed: float = time.time() - save_start
             if verbose:
                 msgproc.log(f"__build_cover_art_url serving cached [{cached_image_url}] "
@@ -1786,7 +2136,7 @@ def __build_cover_art_url(item_id: str, force_save: bool = False) -> str:
         return cover_art_url
 
 
-def __build_image_path_as_list(item_id_with_ext: str) -> list[str]:
+def __build_image_path_as_list(item_id_with_ext: str) -> str:
     path: list[str] = []
     path.extend(config.get_webserver_path_images_cache())
     path.append(item_id_with_ext)
@@ -1811,7 +2161,7 @@ def get_album_disc_numbers(album: Album) -> list[int]:
     disc_list: list[int] = []
     song: Song
     for song in album.getSongs():
-        dn: int = song.getDiscNumber()
+        dn: int | None = song.getDiscNumber()
         if dn and dn not in disc_list:
             disc_list.append(dn)
     return disc_list
@@ -1826,16 +2176,16 @@ def get_album_duration_display(album: Album) -> str:
 
 
 def get_album_disc_and_track_counters(album: Album) -> str:
-    disc_title_list: list[dict[str, Any]] = album.getItem().getByName(
+    disc_title_list: list[dict[str, Any]] | None = album.getItem().getByName(
         constants.ItemKey.DISC_TITLES.value,
         [])
     return get_album_disc_and_track_counters_raw(
-        disc_count=len(disc_title_list),
+        disc_count=len(disc_title_list) if disc_title_list else 1,
         song_count=album.getSongCount())
 
 
 def get_album_disc_and_track_counters_raw(
-        disc_count: int,
+        disc_count: int | None,
         song_count: int) -> str:
     result: str = f"{disc_count if disc_count and disc_count > 1 else 1} Disc{'s' if (disc_count and disc_count > 1) else ''}, "
     result += f"{song_count} Track{'s' if song_count > 1 else ''}"
@@ -1843,23 +2193,17 @@ def get_album_disc_and_track_counters_raw(
 
 
 def get_songs_by_album_disc_numbers(album: Album) -> dict[int, list[Song]]:
-    res: dict[int, list[Song]] = {}
+    res: dict[int, list[Song]] = defaultdict(list)
     song: Song
     for song in album.getSongs():
-        dn: int = song.getDiscNumber()
-        lst: list[Song] = res.get(dn, None)
-        if not lst:
-            # build and add to dict
-            lst = []
-            res[dn] = lst
-        # append.
-        lst.append(song)
+        dn: int | None = song.getDiscNumber()
+        res[dn if dn else 1].append(song)
     return res
 
 
-def __get_name_list(song: Song, item_key: constants.ItemKey.ALBUM_ARTISTS) -> list[str]:
+def __get_name_list(song: Song, item_key: constants.ItemKey = constants.ItemKey.ALBUM_ARTISTS) -> list[str]:
     result: list[str] = []
-    rl: list[dict[str, str]] = song.getItem().getListByName(item_key.value) if song else []
+    rl: list[dict[str, str]] = song.getItem().getListByName(item_key.value, []) if song else []
     current: dict[str, str]
     for current in rl:
         if constants.DictKey.NAME.value in current:
@@ -1881,13 +2225,13 @@ def get_song_artists_by_type(
     item_key: constants.ItemKey = (constants.ItemKey.ALBUM_ARTISTS
                                    if song_artist_type == SongArtistType.SONG_ALBUM_ARTIST
                                    else constants.ItemKey.ARTISTS)
-    lst: list[dict[str, str]] = song.getItem().getListByName(item_key.value) if song else None
+    lst: list[dict[str, str]] = song.getItem().getListByName(item_key.value, []) if song else []
     current: dict[str, str]
     id_set: set[str] = set()
     for current in lst:
-        id: str = current.get(constants.DictKey.ID.value, None)
-        name: str = current.get(constants.DictKey.NAME.value, None)
-        if (not id or not name or id in id_set) and not skip_duplicate_id:
+        id: str | None = current.get(constants.DictKey.ID.value, None)
+        name: str | None = current.get(constants.DictKey.NAME.value, None)
+        if (id is None or name is None) or ((id in id_set) and not skip_duplicate_id):
             continue
         id_set.add(id)
         res.append(SongArtist(
@@ -1897,16 +2241,28 @@ def get_song_artists_by_type(
     return res
 
 
-def get_song_contributors(song: Song) -> list[SongContributor]:
+def get_song_contributors(song: Song, include_song_artist: bool = False) -> list[SongContributor]:
     res: list[SongContributor] = []
-    lst: list[dict[str, str]] = song.getItem().getListByName(constants.ItemKey.CONTRIBUTORS.value) if song else None
-    current: dict[str, str]
-    for current in lst:
-        role: str = current.get(constants.DictKey.ROLE.value, None)
-        sub_role: str = current.get(constants.DictKey.SUB_ROLE.value, None)
-        artist: dict[str, str] = current.get(constants.DictKey.ARTIST.value, None)
-        artist_id: str = artist[constants.DictKey.ID.value] if artist and constants.DictKey.ID.value in artist else None
-        artist_name: str = artist[constants.DictKey.NAME.value] if artist and constants.DictKey.NAME.value in artist else None
+    if include_song_artist:
+        # add artist ifself as a contributor
+        song_artist_id: str | None = song.getArtistId()
+        song_artist_name: str | None = song.getArtist()
+        if song_artist_id and song_artist_name:
+            # add as contributor with role "artist", no sub role
+            res.append(SongContributor(
+                song_id=song.getId(),
+                role="artist",
+                sub_role=None,
+                artist_id=song_artist_id,
+                artist_name=song_artist_name))
+    lst: list[dict[str, str]] | None = song.getItem().getListByName(constants.ItemKey.CONTRIBUTORS.value, []) if song else None
+    current: dict[str, Any]
+    for current in lst if lst else []:
+        role: str | None = current.get(constants.DictKey.ROLE.value, None)
+        sub_role: str | None = current.get(constants.DictKey.SUB_ROLE.value, None)
+        artist: dict[str, str] = current.get(constants.DictKey.ARTIST.value, {})
+        artist_id: str | None = artist[constants.DictKey.ID.value] if artist and constants.DictKey.ID.value in artist else None
+        artist_name: str | None = artist[constants.DictKey.NAME.value] if artist and constants.DictKey.NAME.value in artist else None
         if not role or not artist_id or not artist_name:
             continue
         # create structure
@@ -1924,8 +2280,8 @@ def set_artist_metadata_by_artist_id(artist_id: str, target: dict):
         upmpdmeta.UpMpdMeta.ARTIST_ID,
         artist_id,
         target)
-    artist_metadata: persistence.ArtistMetadata = persistence.get_artist_metadata(artist_id=artist_id)
-    if artist_metadata:
+    artist_metadata: persistence.ArtistMetadata | None = persistence.get_artist_metadata(artist_id=artist_id)
+    if artist_metadata is not None:
         # this would only replicate the artist title
         # remove the following snippet when confirmed
         #upnp_util.set_upnp_meta(
@@ -1948,6 +2304,7 @@ def set_artist_metadata_by_artist_id(artist_id: str, target: dict):
             target)
     # genres?
     genre_list: list[str] = persistence.get_genre_list_by_artist_id(artist_id=artist_id)
+    msgproc.log(f"set_artist_metadata_by_artist_id [{artist_id}] -> [{genre_list}]")
     genre_list.sort()
     genres_display_value: str = join_with_comma(genre_list)
     upnp_util.set_upnp_meta(
@@ -1956,9 +2313,9 @@ def set_artist_metadata_by_artist_id(artist_id: str, target: dict):
         target=target)
 
 
-def name_key_to_display(name_key: str) -> str:
+def name_key_to_display(name_key: str | None) -> str:
     if not name_key:
-        return None
+        return ""
     name_translator: constants.NameTranslator
     for name_translator in constants.NameTranslator:
         if name_translator.name_key == name_key:
@@ -1967,7 +2324,10 @@ def name_key_to_display(name_key: str) -> str:
     return name_key.capitalize()
 
 
-def set_artist_metadata(artist: Artist, target: dict):
+def set_artist_metadata(artist: Artist | ArtistListItem, target: dict):
+    if artist is None:
+        return
+    is_artist: bool = isinstance(artist, Artist)
     upnp_util.set_upnp_meta(
         constants.UpnpMeta.ARTIST,
         artist.getName(),
@@ -1976,18 +2336,22 @@ def set_artist_metadata(artist: Artist, target: dict):
         upmpdmeta.UpMpdMeta.ARTIST_ID,
         artist.getId(),
         target)
-    upnp_util.set_upmpd_meta(
-        upmpdmeta.UpMpdMeta.ARTIST_MUSICBRAINZ_ID,
-        get_artist_musicbrainz_id(artist),
-        target)
+    if is_artist:
+        upnp_util.set_upmpd_meta(
+            upmpdmeta.UpMpdMeta.ARTIST_MUSICBRAINZ_ID,
+            get_artist_musicbrainz_id(artist),
+            target)
     upnp_util.set_upmpd_meta(
         upmpdmeta.UpMpdMeta.ARTIST_ALBUM_COUNT,
         str(artist.getAlbumCount()),
         target)
-    upnp_util.set_upmpd_meta(
-        upmpdmeta.UpMpdMeta.ARTIST_MEDIA_TYPE,
-        name_key_to_display(get_media_type(artist)),
-        target)
+    if is_artist:
+        mt: str | None = get_media_type(artist)
+        if mt:
+            upnp_util.set_upmpd_meta(
+                upmpdmeta.UpMpdMeta.ARTIST_MEDIA_TYPE,
+                name_key_to_display(mt),
+                target)
     artist_roles: list[str] = get_artist_roles(artist=artist)
     artist_roles = list(map(name_key_to_display, artist_roles))
     upnp_util.set_upmpd_meta(
@@ -2000,11 +2364,43 @@ def join_with_comma(str_list: list[str]) -> str:
     return ", ".join(str_list if str_list else [])
 
 
+def set_featured(obj: Any | None, target: dict[str, Any]):
+    if obj is None:
+        return
+    if isinstance(obj, Album):
+        album: Album = obj
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.FEATURED_ALBUM, album.getName(), target)
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.FEATURED_ARTIST, get_album_display_artist(album=album), target)
+    elif isinstance(obj, Artist):
+        artist: Artist = obj
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.FEATURED_ARTIST, artist.getName(), target)
+    elif isinstance(obj, Playlist):
+        playlist: Playlist = obj
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.FEATURED_PLAYLIST, playlist.getName(), target)
+    elif isinstance(obj, AlbumMetadata):
+        album_metadata: AlbumMetadata = obj
+        upnp_util.set_upmpd_meta(
+            metadata_name=upmpdmeta.UpMpdMeta.FEATURED_ALBUM,
+            metadata_value=album_metadata.album_name,
+            target=target)
+        upnp_util.set_upmpd_meta(
+            metadata_name=upmpdmeta.UpMpdMeta.FEATURED_ARTIST,
+            metadata_value=album_metadata.album_display_artist,
+            target=target)
+    elif isinstance(obj, ArtistMetadata):
+        artist_metadata: ArtistMetadata = obj
+        upnp_util.set_upmpd_meta(
+            metadata_name=upmpdmeta.UpMpdMeta.FEATURED_ARTIST,
+            metadata_value=artist_metadata.artist_name,
+            target=target)
+
+
+
 def set_song_metadata(
         song: Song,
         target: dict,
-        album_metadata: AlbumMetadata = None):
-    verbose: bool = config.get_config_param_as_bool(constants.ConfigParam.VERBOSE_LOGGING)
+        album_metadata: AlbumMetadata | None = None):
+    verbose: bool = config.get_verbose_logging()
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_ARTIST, join_with_comma(__get_song_album_artist_id_list(song)), target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_TITLE, song.getAlbum(), target)
     joined_genres: str = join_with_comma(song.getGenres())
@@ -2014,7 +2410,11 @@ def set_song_metadata(
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_DURATION, get_song_duration_display(song), target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.DISC_NUMBER, song.getDiscNumber(), target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_NUMBER, song.getTrack(), target)
-    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_LAST_PLAYED, get_song_played(song), target)
+    # year
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_YEAR, song.getYear(), target)
+    # last played
+    last_played: str | None = get_song_played(song)
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_LAST_PLAYED, last_played if last_played else "Never", target)
     # album quality if available
     album_id: str = song.getAlbumId()
     album_metadata = (persistence.get_album_metadata(album_id=album_id)
@@ -2027,23 +2427,24 @@ def set_song_metadata(
     # sample rate
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.SAMPLE_RATE, get_song_sampling_rate(song=song), target)
     # bit depth
-    bd: int = get_song_bit_depth(song=song)
-    bd_str: str = None if bd is None else ("0 (lossy)" if bd == 0 else bd)
+    bd: int | None = get_song_bit_depth(song=song)
+    bd_str: str | None = None if (bd is None) else ("0 (lossy)" if bd == 0 else str(bd))
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.BIT_DEPTH, bd_str, target)
     # suffix
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.SUFFIX, song.getSuffix(), target)
     # single track quality badge
-    track_quality_bade: str = calc_song_list_quality_badge(song_list=[song])
+    track_quality_bade: str | None = calc_song_list_quality_badge(song_list=[song])
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_QUALITY, track_quality_bade, target)
     # replay gain
     rg: ReplayGain | None = get_song_replaygain(song=song)
     # explicit status
-    track_explicit_status: str = get_explicit_status_display_value(get_explicit_status(obj=song))
+    track_explicit_status: str | None = get_explicit_status_display_value(get_explicit_status(obj=song))
     es: constants.ExplicitStatus | None = constants.get_explicit_status_by_display_value_short(short_explicit_status=track_explicit_status)
-    explicit_status: str = get_explicit_status_display_value(
+    explicit_status: str | None = get_explicit_status_display_value(
         explicit_status=es.value.tag_value if es else None,
-        display_mode=constants.ExplicitDiplayMode.LONG)
+        display_mode=constants.ExplicitDisplayMode.LONG)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_EXPLICIT_STATUS, explicit_status, target)
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_COMMENT, get_song_comment(song=song), target)
     if verbose:
         msgproc.log(f"track [{song.getId()}] "
                     f"album rg [{rg.album_gain if rg else None}] "
@@ -2060,12 +2461,19 @@ def set_song_metadata(
 
 
 def set_album_metadata(
-        album_metadata: AlbumMetadata,
+        album_metadata: AlbumMetadata | None,
         target: dict):
-    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_ARTIST, album_metadata.album_display_artist, target)
+    if album_metadata is None:
+        return
+    album_artist_value: str | None = album_metadata.album_display_artist
+    # use upmpdmeta.UpMpdMeta.ALBUM_ARTIST only if different from what's already stored as upnp:artist
+    if album_artist_value != target.get("upnp:artist", None):
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_ARTIST, album_artist_value, target)
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ARTIST_ID, album_metadata.album_artist_id, target)
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ARTIST_MUSICBRAINZ_ID, album_metadata.album_artist_musicbrainz_id, target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_TITLE, album_metadata.album_name, target)
     # year
-    album_year: str = str(album_metadata.album_year) if album_metadata.album_year else None
+    album_year: str | None = str(album_metadata.album_year) if album_metadata.album_year else None
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_YEAR, album_year, target)
     # release date
     upnp_util.set_upmpd_meta(
@@ -2096,9 +2504,13 @@ def set_album_metadata(
         target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_ID, album_metadata.album_id, target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_MUSICBRAINZ_ID, album_metadata.album_musicbrainz_id, target)
-    explicit_status: str = get_explicit_status_display_value(
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_COMMENT, album_metadata.album_comment, target)
+    # album groupings
+    album_groupings: list[str] = album_metadata.album_grouping_list
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_GROUPING, ", ".join(album_groupings if album_groupings else []), target)
+    explicit_status: str | None = get_explicit_status_display_value(
         explicit_status=album_metadata.album_explicit_status,
-        display_mode=constants.ExplicitDiplayMode.LONG)
+        display_mode=constants.ExplicitDisplayMode.LONG)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_EXPLICIT_STATUS, explicit_status, target)
     upnp_util.set_upmpd_meta(
         upmpdmeta.UpMpdMeta.ALBUM_DURATION,
@@ -2108,15 +2520,18 @@ def set_album_metadata(
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.IS_COMPILATION, is_compilation, target)
     if config.get_config_param_as_bool(constants.ConfigParam.SHOW_META_ALBUM_PATH):
         # album path.
-        path_str: str = album_metadata.album_path
+        album_path_list: list[str] = album_metadata.album_path
+        if config.get_config_param_as_bool(constants.ConfigParam.SHOW_ALBUM_PATHS_IN_LOG):
+            msgproc.log(f"set_album_metadata album_id: [{album_metadata.album_id}] Path before possible truncation: "
+                        f"[{len(album_path_list)}] [{album_path_list}]")
+        path_str: str = f"[{']['.join(album_path_list)}]"
         # don't show more than ...
         if path_str and len(path_str) > constants.MetadataMaxLength.ALBUM_PATH.value:
-            msgproc.log(f"set_album_metadata album_id: [{album_metadata.album_id}] Path: [{path_str}]")
-            path_str = f"<Truncated path> [{path_str[0:constants.MetadataMaxLength.ALBUM_PATH.value]}"
+            path_str = f"<TRUNCATED> ({path_str[0:constants.MetadataMaxLength.ALBUM_PATH.value]})"
         upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_PATH, path_str, target)
-    album_genre_list: str = album_metadata.album_genre_list
+    album_genre_list: list[str] = album_metadata.album_genre_list
     if album_genre_list:
-        upnp_util.set_upnp_meta(constants.UpnpMeta.GENRE, album_metadata.album_genre_list, target)
+        upnp_util.set_upnp_meta(constants.UpnpMeta.GENRE, ", ".join(sorted(set(album_genre_list))), target)
     else:
         upnp_util.set_upnp_meta(constants.UpnpMeta.GENRE, album_metadata.album_genre, target)
     upnp_util.set_upmpd_meta(
@@ -2139,13 +2554,13 @@ def set_album_metadata(
         upmpdmeta.UpMpdMeta.ALBUM_RECORD_LABELS,
         album_metadata.album_record_label_list,
         target)
-    album_rg: float = album_metadata.get_value(AlbumMetadataModel.ALBUM_REPLAY_GAIN)
-    if album_rg:
+    album_rg: float | None = album_metadata.get_value(AlbumMetadataModel.ALBUM_REPLAY_GAIN)
+    if album_rg is not None:
         upnp_util.set_upmpd_meta(
             upmpdmeta.UpMpdMeta.ALBUM_GAIN,
             str(album_rg),
             target)
-    release_type_list: str = album_metadata.album_release_type_list
+    release_type_list: str | None = album_metadata.album_release_type_list
     if release_type_list:
         rtl_list: list[str] = release_type_list.split(", ")
         art: AlbumReleaseTypes = AlbumReleaseTypes(rtl_list)
@@ -2154,21 +2569,32 @@ def set_album_metadata(
             art.display_name,
             target)
     disc_count: int = album_metadata.album_disc_count if album_metadata.album_disc_count else 1
-    disc_track_counters: str = get_album_disc_and_track_counters_raw(
-        disc_count=disc_count,
-        song_count=album_metadata.album_song_count)
-    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_DISC_AND_TRACK_COUNTERS, disc_track_counters, target)
+    song_count: int | None = album_metadata.album_song_count if album_metadata.album_song_count else None
+    if song_count is not None:
+        disc_track_counters: str = get_album_disc_and_track_counters_raw(
+            disc_count=disc_count,
+            song_count=song_count)
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_DISC_AND_TRACK_COUNTERS, disc_track_counters, target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_MEDIA_TYPE, album_metadata.album_media_type, target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_QUALITY, album_metadata.quality_badge, target)
 
 
-def calc_song_quality_summary(song_list: list[Song]) -> str:
+def calc_album_comment(song_list: list[Song] | None) -> str | None:
+    if song_list is None or len(song_list) == 0:
+        return None
+    track_comment_set: set[str] = {comment
+        for x in song_list
+        if (comment := get_song_comment(song=x)) is not None and comment != ""}
+    return next(iter(track_comment_set)) if len(track_comment_set) == 1 else None
+
+
+def calc_song_quality_summary(song_list: list[Song]) -> str | None:
     if song_list is None or len(song_list) == 0:
         # nothing to do as we don't have tracks available
         return None
     # go on!
     q_dict: dict[str, int] = {}
-    display_result: str = None
+    display_result: str | None = None
     lossy_count: int = 0
     lossless_count: int = 0
     lossy_key_count: int = 0
@@ -2183,8 +2609,8 @@ def calc_song_quality_summary(song_list: list[Song]) -> str:
             lossy_count += 1
         else:
             lossless_count += 1
-        song_quality_badge: str = calc_song_list_quality_badge(song_list=[song])
-        if song_quality_badge:
+        song_quality_badge: str | None = calc_song_list_quality_badge(song_list=[song])
+        if song_quality_badge is not None:
             # get current count, 0 if still not in dict
             count: int = q_dict.get(song_quality_badge, 0)
             if count == 0:
@@ -2212,14 +2638,14 @@ def calc_song_quality_summary(song_list: list[Song]) -> str:
             v: int
             for k, v in q_dict.items():
                 to_display.append(f"{k} ({v} {'songs' if v > 1 else 'song'})")
-            display_result: str = join_with_comma(to_display)
+            display_result = join_with_comma(to_display)
         else:
             # use the unique value
             display_result = next(iter(q_dict.keys()))
     return display_result
 
 
-def __mixed_lossless_lossy(lossless_count: int, lossy_count: int) -> str:
+def __mixed_lossless_lossy(lossless_count: int, lossy_count: int) -> str | None:
     if lossy_count == 0 and lossless_count == 0:
         return None
     if lossless_count == 0:
@@ -2228,23 +2654,6 @@ def __mixed_lossless_lossy(lossless_count: int, lossy_count: int) -> str:
         return f"lossless ({lossless_count})"
     return (f"lossless ({lossless_count} {'songs' if lossless_count > 1 else 'song'}), "
             f"lossy ({lossy_count} {'songs' if lossy_count > 1 else 'song'})")
-
-
-def get_cached_image_subdir_list() -> list[str]:
-    return [
-        constants.PluginConstant.PLUGIN_NAME.value,
-        constants.PluginConstant.CACHED_IMAGES_DIRECTORY.value]
-
-
-def cached_images_exist(image_file_name: str) -> list[str]:
-    document_root_dir: str = config.getWebServerDocumentRoot()
-    if document_root_dir:
-        sub_dir_list: list[str] = get_cached_image_subdir_list()
-        image_dir: str = ensure_directory(base_dir=document_root_dir, sub_dir_list=sub_dir_list)
-        cached_file_name_no_ext: str = f"{image_file_name!s}"
-        cached_files: list[str] = __match_images_only(glob.glob(f"{os.path.join(image_dir, cached_file_name_no_ext)}.*"))
-        return cached_files if cached_files else []
-    return []
 
 
 def id_list_join(id_list: list[str]) -> str:
@@ -2277,7 +2686,7 @@ def get_mime_type_from_extension(extension: str) -> str | None:
     return mimetype
 
 
-def choose_best_track_by_format(song_list: list[Song]) -> Song:
+def choose_best_track_by_format(song_list: list[Song]) -> Song | None:
     if not song_list:
         return None
     if len(song_list) == 1:

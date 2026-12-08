@@ -42,8 +42,8 @@ def encode(data: str) -> str:
             connection=connection)
         if len(kv_list) > 1:
             raise CodecException(f"Duplicate entries for [{encoded_name}]")
-        kv_item: persistence.KeyValueItem = kv_list[0] if len(kv_list) == 1 else None
-        k: str = None
+        kv_item: persistence.KeyValueItem | None = kv_list[0] if len(kv_list) == 1 else None
+        k: str | None = None
         if kv_item:
             k = kv_item.key
         else:

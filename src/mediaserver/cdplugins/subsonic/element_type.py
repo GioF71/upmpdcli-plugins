@@ -14,6 +14,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
+import string
 from enum import Enum, auto
 
 import idgenerator
@@ -25,8 +26,7 @@ import constants
 class ElementTypeException(Exception):
     """Raised when a ElementType error occurs."""
 
-base_chars: str = "abcdefghijklmnopqrtuvwxyz0123456789"
-current_id: int = None
+base_chars: str = string.ascii_lowercase + string.digits
 
 
 class ElementType(Enum):

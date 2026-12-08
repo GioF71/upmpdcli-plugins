@@ -16,6 +16,10 @@
 from enum import Enum
 
 
+class SearchTypeException(Exception):
+    """Raised for a Search Type error."""
+
+
 class KindType:
 
     ARTIST = "artist"
@@ -46,8 +50,8 @@ name_checker_set: set[str] = set()
 id_checker_set: set[int] = set()
 for v in SearchType:
     if v.getName() in name_checker_set:
-        raise Exception(f"Duplicated name [{v.getName()}]")
+        raise SearchTypeException(f"Duplicated name [{v.getName()}]")
     if v.value[0] in id_checker_set:
-        raise Exception(f"Duplicated id [{v.value[0]}]")
+        raise SearchTypeException(f"Duplicated id [{v.value[0]}]")
     name_checker_set.add(v.getName())
     id_checker_set.add(v.value[0])

@@ -15,6 +15,8 @@
 
 
 import sqlite3
+from typing import Any
+
 import sqlhelper
 
 
@@ -37,7 +39,7 @@ def __sqlite3_execute_update(
 def __sqlite3_select(
         connection: sqlite3.Connection,
         sql: str,
-        parameters: tuple) -> list[any]:
+        parameters: tuple) -> list[Any]:
     cursor = connection.cursor()
     cursor.execute(sql, parameters)
     rows = cursor.fetchall()

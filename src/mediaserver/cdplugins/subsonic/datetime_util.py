@@ -16,12 +16,16 @@
 
 import datetime
 
+# datetime.UTC only exists since Python 3.11, so keep the compatible
+# datetime.timezone.utc alias. Centralized here to silence UP017 in one place.
+_utc: datetime.timezone = datetime.timezone.utc  # noqa: UP017
+
 
 def now() -> datetime.datetime:
-    return datetime.datetime.now(tz=datetime.timezone.utc)
+    return datetime.datetime.now(tz=_utc)
 
 def fromtimestamp(timestamp: float) -> datetime.datetime:
-    return datetime.datetime.fromtimestamp(timestamp, tz=datetime.timezone.utc)
+    return datetime.datetime.fromtimestamp(timestamp, tz=_utc)
 
 def get_default_timezone() -> datetime.timezone:
-    return datetime.timezone.utc
+    return _utc

@@ -13,44 +13,13 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+from typing import NamedTuple
 
-class SongInfo:
 
-    def __init__(
-            self,
-            song_id: str,
-            bitrate: int,
-            bit_depth: int,
-            sampling_rate: int,
-            suffix: str,
-            duration: int):
-        self.__song_id: str = song_id
-        self.__bit_depth: int = bit_depth
-        self.__bitrate: int = bitrate
-        self.__sampling_rate: int = sampling_rate
-        self.__suffix: str = suffix
-        self.__duration: int = duration
-
-    @property
-    def song_id(self) -> str:
-        return self.__song_id
-
-    @property
-    def bitrate(self) -> int:
-        return self.__bitrate
-
-    @property
-    def bit_depth(self) -> int:
-        return self.__bit_depth
-
-    @property
-    def sampling_rate(self) -> int:
-        return self.__sampling_rate
-
-    @property
-    def suffix(self) -> str:
-        return self.__suffix
-
-    @property
-    def duration(self) -> int:
-        return self.__duration
+class SongInfo(NamedTuple):
+    song_id: str
+    suffix: str | None
+    duration: int | None
+    bitrate: int | None
+    bit_depth: int | None
+    sampling_rate: int | None

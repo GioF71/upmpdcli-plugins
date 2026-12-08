@@ -25,22 +25,32 @@ class MetadataMember(Protocol):
     @property
     def column_name(self) -> ColumnName: ...
 
+class MetadataException(Exception):
+    pass
+
 
 class Metadata:
     def __init__(self):
-        self.__data: dict[Any, Any] = {}
+        self._data: dict[str, Any] = {}
 
-    def _set(self, key: Any, value: Any) -> None:
+    def _set(self, key: str, value: Any) -> None:
         """Internal helper to update the data dictionary."""
         if value is None:
             return
         if isinstance(value, str) and len(value) == 0:
             return
-        self.__data[key] = value
+        self._data[key] = value
 
-    def _get(self, key: Any) -> Any | None:
+    def _get(self, key: str) -> Any | None:
         """Internal helper to retrieve values from the data dictionary."""
-        return self.__data.get(key)
+        return self._data.get(key)
+
+    def _get_mandatory_value(self, key: str) -> Any:
+        """Internal helper to retrieve values from the data dictionary."""
+        v: Any | None = self._data.get(key)
+        if v is None or len(v) == 0:
+            raise MetadataException(f"The value for [{key}] cannot be empty")
+        return v
 
     def __repr__(self):
-        return f"{self.__class__.__name__}({self.__data})"
+        return f"{self.__class__.__name__}({self._data})"

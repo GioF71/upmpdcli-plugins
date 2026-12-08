@@ -1,4 +1,4 @@
-# Copyright (C) 2025 Giovanni Fulco
+# Copyright (C) 2025,2026 Giovanni Fulco
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -18,6 +18,12 @@
 from collections.abc import Callable
 from enum import Enum
 
+from string_util import smart_title
+
+
+class MusicBrainzUtilsException(Exception):
+    """Raised when a MusicBrainz Utils error occurs."""
+
 
 class _ReleaseTypeDefinition:
 
@@ -28,7 +34,7 @@ class _ReleaseTypeDefinition:
             display_value: str | None = None):
         self.__value_list: list[str] = value_list
         self.__reference_value: str = reference_value if reference_value else value_list[0]
-        self.__display_value: str = display_value if display_value else self.__reference_value.title()
+        self.__display_value: str = display_value if display_value else smart_title(self.__reference_value)
 
     @property
     def value_list(self) -> list[str]:
@@ -98,9 +104,9 @@ class SecondaryReleaseType(Enum):
         return self.value.display_value
 
 
-def match_primary_release_type(t: str) -> PrimaryReleaseType:
+def match_primary_release_type(t: str) -> PrimaryReleaseType | None:
     if not t:
-        return False
+        return None
     low_t: str = t.lower()
     prt: PrimaryReleaseType
     for prt in PrimaryReleaseType:
@@ -109,9 +115,9 @@ def match_primary_release_type(t: str) -> PrimaryReleaseType:
     return None
 
 
-def match_secondary_release_type(t: str) -> SecondaryReleaseType:
+def match_secondary_release_type(t: str) -> SecondaryReleaseType | None:
     if not t:
-        return False
+        return None
     low_t: str = t.lower()
     srt: SecondaryReleaseType
     for srt in SecondaryReleaseType:
@@ -162,7 +168,7 @@ def extract_release_types(value_list: list[str], type_matcher: Callable[[str], b
 
 
 def sanitize_release_types(
-        value_list: list[str],
+        value_list: list[str] | None,
         fallback_primary: PrimaryReleaseType = PrimaryReleaseType.ALBUM,
         print_function: Callable[[str], None] | None = None,
         album_id: str | None = None,
@@ -179,16 +185,16 @@ def sanitize_release_types(
         if not v:
             continue
         # primary?
-        p: PrimaryReleaseType = match_primary_release_type(v)
-        if p and p not in primaries:
+        p: PrimaryReleaseType | None = match_primary_release_type(v)
+        if p is not None and p not in primaries:
             primaries.append(p)
         # secondary?
-        s: SecondaryReleaseType = not p and match_secondary_release_type(v)
-        if s and s not in secondaries:
+        s: SecondaryReleaseType | None = match_secondary_release_type(v) if p is None else None
+        if s is not None and s not in secondaries:
             secondaries.append(s)
         # not in others?
         if not (s or p) and v not in others:
-                others.append(v)
+            others.append(v)
     # only a secondary value, and maybe others?
     if len(primaries) == 0 and len(secondaries) > 0:
         if fallback_primary:
@@ -215,30 +221,30 @@ def sanitize_release_types(
 # tests
 album_is_primary: bool = any_primary_release_type(["Album", "ep"])
 if not album_is_primary:
-    raise Exception("Album should match as primary")
+    raise MusicBrainzUtilsException("Album should match as primary")
 compilation_is_secondary: bool = any_secondary_release_type(["Album", "Compilation"])
 if not compilation_is_secondary:
-    raise Exception("Compilation should match as secondary")
+    raise MusicBrainzUtilsException("Compilation should match as secondary")
 # extract correctly
 album_extract: list[str] = extract_release_types(
     value_list=["Demo", "Album"],
     type_matcher=is_primary_release_type)[0]
 if not PrimaryReleaseType.ALBUM == match_primary_release_type(album_extract):
-    raise Exception("Album should be extract as album regardless of the position")
+    raise MusicBrainzUtilsException("Album should be extract as album regardless of the position")
 # sanitize cases
 sanitized_1: list[str] = sanitize_release_types(value_list=["compilation"])
 if not ["album", "compilation"] == sanitized_1:
-    raise Exception("Sanitization case #1 failed")
+    raise MusicBrainzUtilsException("Sanitization case #1 failed")
 sanitized_2: list[str] = sanitize_release_types(value_list=["album", "live"])
 if not ["album", "live"] == sanitized_2:
-    raise Exception("Sanitization case #2 failed")
+    raise MusicBrainzUtilsException("Sanitization case #2 failed")
 sanitized_3: list[str] = sanitize_release_types(value_list=["compilation", "some_other"])
 if not ["album", "compilation", "some_other"] == sanitized_3:
-    raise Exception("Sanitization case #3 failed")
+    raise MusicBrainzUtilsException("Sanitization case #3 failed")
 wrong_4: list[str] = ["DeMo", "album"]
 sanitized_4: list[str] = sanitize_release_types(value_list=wrong_4)
 if not ["album", "demo"] == sanitized_4:
-    raise Exception("Sanitization case #4 failed")
+    raise MusicBrainzUtilsException("Sanitization case #4 failed")
 # secondary with separator
 if not SecondaryReleaseType.MIXTAPE_STREET == match_secondary_release_type("mixtape-sTrEeT"):
-    raise Exception(f"Match for {SecondaryReleaseType.MIXTAPE_STREET.reference_value} failed")
+    raise MusicBrainzUtilsException(f"Match for {SecondaryReleaseType.MIXTAPE_STREET.reference_value} failed")

@@ -16,22 +16,18 @@
 import copy
 import os
 import re
-import time
+from collections import defaultdict
 from enum import Enum
 from functools import cmp_to_key
 from typing import Any
 
-from subsonic_connector.album import Album
-from subsonic_connector.song import Song
-
-import config
 import constants
-import persistence_constants
 from album_metadata import AlbumMetadata
 from codec_delimiter_style import CodecDelimiterStyle
 from metadata_model import AlbumMetadataModel
-from msgproc_provider import msgproc
 from release_date import ReleaseDate
+from subsonic_connector.album import Album
+from subsonic_connector.song import Song
 
 __split_characters: list[str] = [' ', '-', '_']
 
@@ -99,33 +95,47 @@ class _Decorated_Song:
 
     def __init__(self, song: Song):
         self._song: Song = song
-        self._disc: int = song.getDiscNumber() if song.getDiscNumber() else 1
-        self._track: int = song.getTrack() if song.getTrack() else 1
+        dn: int | None = song.getDiscNumber()
+        self._disc: int = dn if dn  else 1
+        tn: int | None = song.getTrack()
+        self._track: int = tn if tn else 1
         path: str = get_dir_from_path(song.getPath())
         last_path = os.path.basename(os.path.normpath(path))
         last_path_ignorable: bool = _ignorable(last_path)
+        self._path: str
         if last_path_ignorable:
-            self._path: str = os.path.split(path)[0]
+            self._path = os.path.split(path)[0]
         else:
-            self._path: str = path
+            self._path = path
 
-    def getSong(self) -> Song: return self._song
-    def getPath(self) -> str: return self._path
-    def getDisc(self) -> int: return self._disc
-    def getTrack(self) -> int: return self._track
+    @property
+    def song(self) -> Song:
+        return self._song
+
+    @property
+    def path(self) -> str:
+        return self._path
+
+    @property
+    def disc(self) -> int:
+        return self._disc
+
+    @property
+    def track(self) -> int:
+        return self._track
 
 
 def __compare_decorated_song(left: _Decorated_Song, right: _Decorated_Song) -> int:
     cmp: int
-    left_album: str = left.getSong().getAlbum() if left.getSong().getAlbum() else ""
-    right_album: str = right.getSong().getAlbum() if right.getSong().getAlbum() else ""
+    left_album: str = left.song.getAlbum() if left.song.getAlbum() else ""
+    right_album: str = right.song.getAlbum() if right.song.getAlbum() else ""
     cmp = -1 if left_album < right_album else 0 if left_album == right_album else 1
     if cmp == 0:
-        cmp = -1 if left.getPath() < right.getPath() else 0 if left.getPath() == right.getPath() else 1
+        cmp = -1 if left.path < right.path else 0 if left.path == right.path else 1
     if cmp == 0:
-        cmp = -1 if left.getDisc() < right.getDisc() else 0 if left.getDisc() == right.getDisc() else 1
+        cmp = -1 if left.disc < right.disc else 0 if left.disc == right.disc else 1
     if cmp == 0:
-        cmp = -1 if left.getTrack() < right.getTrack() else 0 if left.getTrack() == right.getTrack() else 1
+        cmp = -1 if left.track < right.track else 0 if left.track == right.track else 1
     return cmp
 
 
@@ -145,7 +155,7 @@ class SortSongListResult:
         self._song_list: list[Song] = song_list
         self._multi_codec_album: MultiCodecAlbum = multi_codec_album
 
-    def getCodecSetByPath(self) -> set[str]:
+    def getCodecSetByPath(self) -> dict[str, set[str]]:
         return self._codec_set_by_path
 
     def getAlbumVersionCount(self) -> int:
@@ -158,9 +168,9 @@ class SortSongListResult:
         return self._multi_codec_album
 
 
-def get_album_release_date(album: Album, item_key=constants.ItemKey.ORIGINAL_RELEASE_DATE) -> ReleaseDate:
+def get_album_release_date(album: Album, item_key: constants.ItemKey=constants.ItemKey.ORIGINAL_RELEASE_DATE) -> ReleaseDate | None:
     # extract dict
-    rd_dict: dict[str, str] = album.getItem().getByName(item_key.value)
+    rd_dict: dict[str, str] | None = album.getItem().getByName(item_key.value)
     if not rd_dict:
         return None
     # validate
@@ -174,12 +184,12 @@ def get_album_release_date(album: Album, item_key=constants.ItemKey.ORIGINAL_REL
     return ReleaseDate(rd_dict)
 
 
-def get_formatted_album_release_date(album: Album) -> str:
-    return __get_formatted_album_date(album=album, item_key=constants.ItemKey.RELEASE_DATE)
+def get_formatted_album_release_date(album: Album) -> str | None:
+    return _get_formatted_album_date(album=album, item_key=constants.ItemKey.RELEASE_DATE)
 
 
-def get_formatted_album_original_release_date(album: Album) -> str:
-    return __get_formatted_album_date(album=album, item_key=constants.ItemKey.ORIGINAL_RELEASE_DATE)
+def get_formatted_album_original_release_date(album: Album) -> str | None:
+    return _get_formatted_album_date(album=album, item_key=constants.ItemKey.ORIGINAL_RELEASE_DATE)
 
 
 class AlbumReleaseDateType(Enum):
@@ -189,7 +199,7 @@ class AlbumReleaseDateType(Enum):
 
 def get_formatted_album_date_from_metadata(
         album_metadata: AlbumMetadata,
-        release_date_type: AlbumReleaseDateType) -> str:
+        release_date_type: AlbumReleaseDateType) -> str | None:
     model_key_list: list[AlbumMetadataModel] = ([
         AlbumMetadataModel.ALBUM_RELEASE_DATE_YEAR,
         AlbumMetadataModel.ALBUM_RELEASE_DATE_MONTH,
@@ -199,11 +209,11 @@ def get_formatted_album_date_from_metadata(
             AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_YEAR,
             AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_MONTH,
             AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_DAY])
-    y: int = album_metadata.get_value(model_key_list[0])
+    y: int | None = album_metadata.get_value(model_key_list[0])
     if y is None:
         return None
-    m: int = album_metadata.get_value(model_key_list[1])
-    d: int = album_metadata.get_value(model_key_list[2])
+    m: int | None = album_metadata.get_value(model_key_list[1])
+    d: int | None = album_metadata.get_value(model_key_list[2])
     if (m is None or d is None):
         # just use the year
         return str(y)
@@ -211,16 +221,16 @@ def get_formatted_album_date_from_metadata(
     return f"{y:04}-{m:02}-{d:02}"
 
 
-def __get_formatted_album_date(album: Album, item_key: constants.ItemKey) -> str:
+def _get_formatted_album_date(album: Album, item_key: constants.ItemKey) -> str | None:
     release_date: ReleaseDate = ReleaseDate(album.getItem().getByName(item_key.value))
     if release_date is None:
         return None
     # split and return
-    y: int = release_date.year
+    y: int | None = release_date.year
     if y is None:
         return None
-    m: int = release_date.month
-    d: int = release_date.day
+    m: int | None = release_date.month
+    d: int | None = release_date.day
     if (m is None or d is None):
         # just use the year
         return str(y)
@@ -228,37 +238,52 @@ def __get_formatted_album_date(album: Album, item_key: constants.ItemKey) -> str
     return f"{y:04}-{m:02}-{d:02}"
 
 
-def _get_album_release_year(album: Album, item_key: constants.ItemKey) -> int:
-    ord_dict: dict[str, Any] = album.getItem().getByName(item_key.value)
+def _get_album_release_year(album: Album, item_key: constants.ItemKey) -> int | None:
+    ord_dict: dict[str, Any] | None = album.getItem().getByName(item_key.value)
     if ord_dict is None:
         return None
     # just return year.
     return ord_dict.get("year", None)
 
 
+class CodecSetByPathCreator:
+
+    def __init__(self):
+        self._codec_set_by_path: dict[str, set[str]] = defaultdict(set)
+        self._codec_dict: dict[str, int] = {}
+
+    def push(self, path: str, suffix: str):
+        suffix_lower: str = suffix.lower()
+        self._codec_set_by_path[path].add(suffix_lower)
+        self._codec_dict[suffix_lower] = self._codec_dict.get(suffix_lower, 0) + 1
+
+    @property
+    def codec_dict(self) -> dict[str, int]:
+        """Returns a full, independent copy of the codec dictionary."""
+        return dict(self._codec_dict)
+
+    @property
+    def codec_set_by_path(self) -> dict[str, set[str]]:
+        """Returns a full, independent copy of the paths dictionary and its inner sets."""
+        return {path: set(suffixes) for path, suffixes in self._codec_set_by_path.items()}
+
+
 def sort_song_list(song_list: list[Song]) -> SortSongListResult:
     dec_list: list[_Decorated_Song] = []
-    codec_dict: dict[str, int] = {}
+    creator: CodecSetByPathCreator = CodecSetByPathCreator()
     multi_codec: MultiCodecAlbum = MultiCodecAlbum.NO
-    codec_set_by_path: dict[str, set[str]] = {}
     for song in song_list:
         dec: _Decorated_Song = _Decorated_Song(song)
         dec_list.append(dec)
-        if dec.getPath() not in codec_set_by_path:
-            codec_set_by_path[dec.getPath()] = set()
-        codec_per_path_set: set[str] = codec_set_by_path[dec.getPath()]
-        if song.getSuffix().lower() not in codec_per_path_set:
-            codec_per_path_set.add(song.getSuffix().lower())
-        if song.getSuffix().lower() not in codec_dict:
-            codec_dict[song.getSuffix().lower()] = 1
-        else:
-            codec_dict[song.getSuffix().lower()] = codec_dict[song.getSuffix().lower()] + 1
+        creator.push(path=dec.path, suffix=song.getSuffix())
+    codec_dict: dict[str, int] = creator.codec_dict
+    codec_set_by_path: dict[str, set[str]] = creator.codec_set_by_path
     multi_codec = MultiCodecAlbum.YES if len(codec_dict) > 1 else MultiCodecAlbum.NO
     dec_list.sort(key=cmp_to_key(__compare_decorated_song))
     result: list[Song] = []
     current: _Decorated_Song
     for current in dec_list:
-        result.append(current.getSong())
+        result.append(current.song)
     return SortSongListResult(
         codec_set_by_path=codec_set_by_path,
         song_list=result,
@@ -279,18 +304,6 @@ def get_album_path_list_by_song_list(song_list: list[Song]) -> list[str]:
     return list(path_set)
 
 
-def get_album_path_list_joined(song_list: list[Song]) -> str:
-    # this will return None if the album does not have songs
-    # so if the album comes from a album list, the result will always be None
-    start: float = time.time()
-    result: str = persistence_constants.Separator.PATH.value.join(get_album_path_list_by_song_list(song_list=song_list))
-    elapsed: float = time.time() - start
-    if config.get_verbose_logging():
-        msgproc.log(f"get_album_path_list_joined song_count [{len(song_list) if song_list else 0}] -> "
-                    f"[{result}] in [{elapsed:.3f}]")
-    return result
-
-
 class AlbumTracks:
 
     def __init__(
@@ -298,12 +311,12 @@ class AlbumTracks:
             codec_set_by_path: dict[str, set[str]],
             album: Album,
             song_list: list[Song],
-            art_uri: str,
+            art_uri: str | None,
             multi_codec_album: MultiCodecAlbum):
         self._codec_set_by_path: dict[str, set[str]] = codec_set_by_path
         self._album: Album = album
         self._song_list: list[Song] = song_list
-        self._art_uri: str = art_uri
+        self._art_uri: str | None = art_uri
         self._multi_codec_album: MultiCodecAlbum = multi_codec_album
 
     def getCodecSetByPath(self) -> dict[str, set[str]]:
@@ -318,7 +331,7 @@ class AlbumTracks:
     def getSongList(self) -> list[Song]:
         return copy.deepcopy(self._song_list)
 
-    def getArtUri(self) -> str:
+    def getArtUri(self) -> str | None:
         return self._art_uri
 
     def getMultiCodecAlbum(self) -> MultiCodecAlbum:
@@ -338,7 +351,7 @@ def strip_substring(initial_str, pattern):
 
 
 def to_codec_pattern(codec: str, style: CodecDelimiterStyle):
-    return f" \\{style.get_left()}{codec}\\{style.get_right()}"
+    return f" \\{style.left}{codec}\\{style.right}"
 
 
 def strip_codec_from_album(album_title: str, codecs: set[str]) -> str:
@@ -362,9 +375,9 @@ def has_year(album: Album) -> bool:
 
 
 def get_album_year_str(album: Album) -> str:
-    year: int = album.getYear()
-    rd_year: int = _get_album_release_year(album=album, item_key=constants.ItemKey.RELEASE_DATE)
-    ord_year: int = _get_album_release_year(album=album, item_key=constants.ItemKey.ORIGINAL_RELEASE_DATE)
+    year: int | None = album.getYear()
+    rd_year: int | None = _get_album_release_year(album=album, item_key=constants.ItemKey.RELEASE_DATE)
+    ord_year: int | None = _get_album_release_year(album=album, item_key=constants.ItemKey.ORIGINAL_RELEASE_DATE)
     y_list: list[int] = []
     if year:
         y_list.append(year)

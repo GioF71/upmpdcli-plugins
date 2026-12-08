@@ -56,7 +56,6 @@ class MetadataModelData:
 
 
 class ArtistMetadataModel(Enum):
-
     ARTIST_ID = MetadataModelData(
         column_name=ColumnName.ARTIST_ID,
         primary_key=True)
@@ -96,7 +95,6 @@ class ArtistMetadataModel(Enum):
 
 
 class AlbumMetadataModel(Enum):
-
     ALBUM_ID = MetadataModelData(column_name=ColumnName.ALBUM_ID, primary_key=True)
     QUALITY_BADGE = MetadataModelData(
         column_name=ColumnName.QUALITY_BADGE,
@@ -145,6 +143,9 @@ class AlbumMetadataModel(Enum):
     ALBUM_MEDIA_TYPE = MetadataModelData(column_name=ColumnName.ALBUM_MEDIA_TYPE)
     ALBUM_STARRED = MetadataModelData(column_name=ColumnName.ALBUM_STARRED)
     ALBUM_REPLAY_GAIN = MetadataModelData(column_name=ColumnName.ALBUM_REPLAY_GAIN)
+    ALBUM_ARTIST_MB_ID = MetadataModelData(column_name=ColumnName.ALBUM_ARTIST_MB_ID)
+    ALBUM_COMMENT = MetadataModelData(column_name=ColumnName.ALBUM_COMMENT)
+    ALBUM_GROUPING = MetadataModelData(column_name=ColumnName.ALBUM_GROUPING)
     CREATED_TIMESTAMP = MetadataModelData(
         column_name=ColumnName.CREATED_TIMESTAMP,
         is_created_timestamp=True)
@@ -174,7 +175,6 @@ class AlbumMetadataModel(Enum):
 
 
 class SongMetadataModel(Enum):
-
     SONG_ID = MetadataModelData(column_name=ColumnName.SONG_ID, primary_key=True)
     SONG_TITLE = MetadataModelData(column_name=ColumnName.SONG_TITLE)
     SONG_ALBUM_ID = MetadataModelData(column_name=ColumnName.SONG_ALBUM_ID)
@@ -238,7 +238,6 @@ class SongMetadataModel(Enum):
 
 
 class AlbumArtistMetaModel(Enum):
-
     ID = MetadataModelData(column_name=ColumnName.ID, primary_key=True)
     ALBUM_ID = MetadataModelData(column_name=ColumnName.ALBUM_ID)
     ARTIST_ID = MetadataModelData(column_name=ColumnName.ARTIST_ID)
@@ -257,7 +256,6 @@ class AlbumArtistMetaModel(Enum):
 
 
 class SongAlbumArtistMetaModel(Enum):
-
     ID = MetadataModelData(column_name=ColumnName.ID, primary_key=True)
     SONG_ID = MetadataModelData(column_name=ColumnName.SONG_ID)
     SONG_ALBUM_ID = MetadataModelData(column_name=ColumnName.SONG_ALBUM_ID)
@@ -284,7 +282,6 @@ class SongAlbumArtistMetaModel(Enum):
 
 
 class SongArtistMetaModel(Enum):
-
     ID = MetadataModelData(column_name=ColumnName.ID, primary_key=True)
     SONG_ID = MetadataModelData(column_name=ColumnName.SONG_ID)
     SONG_ALBUM_ID = MetadataModelData(column_name=ColumnName.SONG_ALBUM_ID)
@@ -311,7 +308,6 @@ class SongArtistMetaModel(Enum):
 
 
 class SongContributorMetaModel(Enum):
-
     ID = MetadataModelData(column_name=ColumnName.ID)
     SONG_ID = MetadataModelData(column_name=ColumnName.SONG_ID)
     SONG_ALBUM_ID = MetadataModelData(column_name=ColumnName.SONG_ALBUM_ID)
@@ -340,7 +336,6 @@ class SongContributorMetaModel(Enum):
 
 
 class AlbumPropertyMetaModel(Enum):
-
     ALBUM_ID = MetadataModelData(column_name=ColumnName.ALBUM_ID)
     ALBUM_PROPERTY_KEY = MetadataModelData(column_name=ColumnName.ALBUM_PROPERTY_KEY)
     ALBUM_PROPERTY_VALUE = MetadataModelData(column_name=ColumnName.ALBUM_PROPERTY_VALUE)

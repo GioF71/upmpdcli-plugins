@@ -18,11 +18,12 @@ from typing import Any
 from option_key import OptionKey
 
 
-def get_option(options: dict[str, Any], option_key: OptionKey) -> Any:
+def get_option(options: dict[str, Any] | None, option_key: OptionKey) -> Any:
     return (options[option_key.get_name()]
             if options and option_key.get_name() in options
             else option_key.get_default_value())
 
 
 def set_option(options: dict[str, Any], option_key: OptionKey, option_value: Any) -> None:
-    options[option_key.get_name()] = option_value
+    if options is not None:
+        options[option_key.get_name()] = option_value

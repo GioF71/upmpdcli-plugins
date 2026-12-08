@@ -14,12 +14,9 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import datetime
+import json
 from collections.abc import Callable
 from typing import Any
-
-from subsonic_connector.album import Album
-from subsonic_connector.artist import Artist
-from subsonic_connector.song import Song
 
 import album_util
 import audio_codec
@@ -34,19 +31,22 @@ from metadata_model import AlbumMetadataModel, ArtistMetadataModel, SongMetadata
 from release_date import ReleaseDate
 from song_info import SongInfo
 from song_metadata import SongMetadata
+from subsonic_connector.album import Album
+from subsonic_connector.artist import Artist
+from subsonic_connector.song import Song
 
 
 def __prefer_data(
         extractor: Callable[[Any], Any],
         obj_list: list[Any],
-        checker: Callable[[Any], bool]) -> str:
+        checker: Callable[[Any], bool]) -> str | None:
     for current in obj_list:
         v: Any = extractor(current)
         if checker(v):
             return v
 
 
-def prefer_data_simple(extractor: Callable[[Any], Any], obj_list: list[Any]) -> str:
+def prefer_data_simple(extractor: Callable[[Any], Any], obj_list: list[Any]) -> str | None:
     return __prefer_data(
         extractor=extractor,
         obj_list=obj_list,
@@ -79,8 +79,8 @@ def update_song_metadata(
         else:
             latest_value: Any = prefer_data_simple(lambda x, current=current: x.get_value(current), prefer_list)
             updated_metadata.set_value(current, latest_value)
-    updated_metadata.set_value(AlbumMetadataModel.CREATED_TIMESTAMP, created_timestamp)
-    updated_metadata.set_value(AlbumMetadataModel.UPDATED_TIMESTAMP, updated_timestamp)
+    updated_metadata.set_value(SongMetadataModel.CREATED_TIMESTAMP, created_timestamp)
+    updated_metadata.set_value(SongMetadataModel.UPDATED_TIMESTAMP, updated_timestamp)
     return updated_metadata
 
 
@@ -149,7 +149,7 @@ def build_artist_metadata(
     updated_metadata.set_value(ArtistMetadataModel.ARTIST_ALBUM_COUNT, artist.getAlbumCount())
     updated_metadata.set_value(ArtistMetadataModel.ARTIST_MEDIA_TYPE, subsonic_util.get_media_type(obj=artist))
     updated_metadata.set_value(ArtistMetadataModel.ARTIST_COVER_ART, subsonic_util.get_artist_cover_art(artist=artist))
-    artist_sort_name: str = subsonic_util.get_artist_sort_name(artist=artist)
+    artist_sort_name: str | None = subsonic_util.get_artist_sort_name(artist=artist)
     updated_metadata.set_value(ArtistMetadataModel.ARTIST_SORT_NAME, artist_sort_name if artist_sort_name else artist.getName())
     updated_metadata.set_value(ArtistMetadataModel.ARTIST_ID, artist.getId())
     updated_metadata.set_value(ArtistMetadataModel.ARTIST_ID, artist.getId())
@@ -169,9 +169,6 @@ def build_artist_metadata(
 def build_album_metadata(
         album: Album,
         current_metadata: AlbumMetadata | None = None,
-        quality_badge: str | None = None,
-        track_quality_summary: str | None = None,
-        album_path: str | None = None,
         created_timestamp: datetime.datetime | None = None,
         updated_timestamp: datetime.datetime | None = None) -> AlbumMetadata:
     updated_metadata: AlbumMetadata = AlbumMetadata()
@@ -179,21 +176,14 @@ def build_album_metadata(
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_MEDIA_TYPE, subsonic_util.get_media_type(album))
     # use fallback values if provided through current_metadata
     if current_metadata is not None:
-        updated_metadata.set_value(AlbumMetadataModel.QUALITY_BADGE, current_metadata.quality_badge)
-        updated_metadata.set_value(AlbumMetadataModel.ALBUM_TRACK_QUALITY_SUMMARY, current_metadata.album_track_quality_summary)
-        updated_metadata.set_value(AlbumMetadataModel.ALBUM_PATH, current_metadata.album_path)
-    # update with provided values, if available
-    if quality_badge:
-        updated_metadata.set_value(AlbumMetadataModel.QUALITY_BADGE, quality_badge)
-    if track_quality_summary:
-        updated_metadata.set_value(AlbumMetadataModel.ALBUM_TRACK_QUALITY_SUMMARY, track_quality_summary)
-    if album_path:
-        updated_metadata.set_value(AlbumMetadataModel.ALBUM_PATH, album_path)
+        curr_k: AlbumMetadataModel
+        for curr_k in AlbumMetadataModel:
+            updated_metadata.set_value(curr_k, current_metadata.get_value(album_metadata_model=curr_k))
     # other values from the album itself
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_MB_ID, subsonic_util.get_album_musicbrainz_id(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_ARTIST_ID, album.getArtistId())
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_ARTIST, album.getArtist())
-    updated_metadata.set_value(AlbumMetadataModel.ALBUM_NAME, subsonic_util.get_album_title(album))
+    updated_metadata.set_value(AlbumMetadataModel.ALBUM_NAME, subsonic_util.get_album_name(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_COVER_ART, album.getCoverArt())
     disc_title_list: list[DiscTitle] = subsonic_util.get_disc_titles_from_album(album=album)
     disc_count: int = len(disc_title_list) if disc_title_list and len(disc_title_list) > 1 else 1
@@ -203,11 +193,15 @@ def build_album_metadata(
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_CREATED, subsonic_util.get_album_created(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_YEAR, album.getYear())
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_GENRE, album.getGenre())
-    genre_list: list[str] = album.getGenres()
-    if not genre_list and album.getGenre():
-        genre_list = [album.getGenre()]
-    genre_list_str: str = ", ".join(genre_list)
-    updated_metadata.set_value(AlbumMetadataModel.ALBUM_GENRE_LIST, genre_list_str)
+    genre_list: list[str] = subsonic_util.get_album_genres(
+        album=album,
+        album_metadata=updated_metadata)
+    updated_metadata.set_value(AlbumMetadataModel.ALBUM_GENRE_LIST, json.dumps(genre_list))
+    # save groupings
+    grouping_list: list[str] = subsonic_util.get_album_groupings(album=album, album_metadata=updated_metadata)
+    updated_metadata.set_value(
+        album_metadata_model=AlbumMetadataModel.ALBUM_GROUPING,
+        value=json.dumps(grouping_list) if grouping_list is not None and len(grouping_list) > 0 else None)
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_MOOD_LIST, ", ".join(subsonic_util.get_album_moods(album)))
     updated_metadata.set_value(
         album_metadata_model=AlbumMetadataModel.ALBUM_RECORD_LABEL_LIST,
@@ -231,19 +225,20 @@ def build_album_metadata(
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_PLAYED, subsonic_util.get_album_played(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_SORT_NAME, subsonic_util.get_album_sort_name(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_VERSION, subsonic_util.get_album_version(album))
-    ord: ReleaseDate = album_util.get_album_release_date(album, ItemKey.ORIGINAL_RELEASE_DATE)
-    if ord:
+    ord: ReleaseDate | None = album_util.get_album_release_date(album, ItemKey.ORIGINAL_RELEASE_DATE)
+    year: int | None = album.getYear()
+    if ord is not None and ord.year is not None:
         updated_metadata.set_value(AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_YEAR, ord.year)
         updated_metadata.set_value(AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_MONTH, ord.month)
         updated_metadata.set_value(AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_DAY, ord.day)
         ord_int: int = (ord.year * 100 * 100) + ((ord.month if ord.month else 0) * 100) + (ord.day if ord.day else 0)
         # msgproc.log(f"ord_int [{ord_int}]")
         updated_metadata.set_value(AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_STR, str(ord_int))
-    elif album.getYear():
+    elif year is not None:
         # msgproc.log(f"ord_int [{ord_int}] (using year only)")
-        updated_metadata.set_value(AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_STR, str(album.getYear() * 100 * 100))
-    rd: ReleaseDate = album_util.get_album_release_date(album, ItemKey.RELEASE_DATE)
-    if rd:
+        updated_metadata.set_value(AlbumMetadataModel.ALBUM_ORIGINAL_RELEASE_DATE_STR, str(year * 100 * 100))
+    rd: ReleaseDate | None = album_util.get_album_release_date(album, ItemKey.RELEASE_DATE)
+    if rd is not None and rd.year is not None:
         updated_metadata.set_value(AlbumMetadataModel.ALBUM_RELEASE_DATE_YEAR, rd.year)
         updated_metadata.set_value(AlbumMetadataModel.ALBUM_RELEASE_DATE_MONTH, rd.month)
         updated_metadata.set_value(AlbumMetadataModel.ALBUM_RELEASE_DATE_DAY, rd.day)
@@ -253,40 +248,37 @@ def build_album_metadata(
     # use songs if available
     song_list: list[Song] = album.getSongs()
     if len(song_list if song_list else []) > 0:
-        prop_dict: dict[str, list[str]] = subsonic_util.build_album_properties_from_songs(song_list=song_list)
+        prop_dict: dict[str, list[str]] = subsonic_util.build_album_properties_from_songs(
+            album=album,
+            song_list=song_list,
+            album_metadata=updated_metadata)
         # lossless status
-        lossless_status: audio_codec.LosslessStatus = (
+        lossless_status: audio_codec.LosslessStatus | None = (
             audio_codec.get_lossless_status_by_value(v=prop_dict[AlbumPropertyKey.LOSSLESS_STATUS.property_key][0])
             if AlbumPropertyKey.LOSSLESS_STATUS.property_key in prop_dict
             else None)
-        if lossless_status:
-            updated_metadata.set_value(AlbumMetadataModel.ALBUM_LOSSLESS_STATUS, lossless_status.value)
+        updated_metadata.set_value(AlbumMetadataModel.ALBUM_LOSSLESS_STATUS, lossless_status.value if lossless_status is not None else None)
         # quality badge from properties if available
         prop_quality_badge: str | None = (
             prop_dict[AlbumPropertyKey.QUALITY_BADGE.property_key][0]
             if AlbumPropertyKey.QUALITY_BADGE.property_key in prop_dict
             else None)
-        if prop_quality_badge:
-            updated_metadata.set_value(AlbumMetadataModel.QUALITY_BADGE, prop_quality_badge)
-        album_path_joined: str = album_util.get_album_path_list_joined(song_list=song_list)
-        if album_path_joined:
-            updated_metadata.set_value(AlbumMetadataModel.ALBUM_PATH, album_path_joined)
+        updated_metadata.set_value(AlbumMetadataModel.QUALITY_BADGE, prop_quality_badge)
         # song quality summary
-        album_track_quality_summary: str = subsonic_util.calc_song_quality_summary(song_list=song_list)
-        if album_track_quality_summary:
-            updated_metadata.set_value(AlbumMetadataModel.ALBUM_TRACK_QUALITY_SUMMARY, album_track_quality_summary)
+        album_track_quality_summary: str | None = subsonic_util.calc_song_quality_summary(song_list=song_list)
+        updated_metadata.set_value(AlbumMetadataModel.ALBUM_TRACK_QUALITY_SUMMARY, album_track_quality_summary)
         # collect song info list
         song_info_list: list[SongInfo] = subsonic_util.get_song_info_list(song_list=song_list)
         # averate bitrate
-        avg_bitrate: int = subsonic_util._get_avg_bitrate_int(song_info_list=song_info_list)
-        if avg_bitrate:
-            updated_metadata.set_value(AlbumMetadataModel.ALBUM_AVERAGE_BITRATE, avg_bitrate)
+        avg_bitrate: int | None = subsonic_util.get_avg_bitrate_int(song_info_list=song_info_list)
+        updated_metadata.set_value(AlbumMetadataModel.ALBUM_AVERAGE_BITRATE, avg_bitrate)
         # album_path
-        album_path: str = album_util.get_album_path_list_joined(song_list=song_list)
-        if album_path and len(album_path) > 0:
-            updated_metadata.set_value(AlbumMetadataModel.ALBUM_PATH, album_path)
+        album_path_list: list[str] = album_util.get_album_path_list_by_song_list(song_list=song_list)
+        updated_metadata.set_value(AlbumMetadataModel.ALBUM_PATH, json.dumps(album_path_list))
         # replay gain
         updated_metadata.set_value(AlbumMetadataModel.ALBUM_REPLAY_GAIN, subsonic_util.get_album_replaygain(song_list=album.getSongs()))
+        # comment if they are all the same over the tracks
+        updated_metadata.set_value(AlbumMetadataModel.ALBUM_COMMENT, subsonic_util.calc_album_comment(song_list=album.getSongs()))
     updated_metadata.set_value(
         album_metadata_model=AlbumMetadataModel.ALBUM_STARRED,
         value=subsonic_util.get_album_starred(album=album))

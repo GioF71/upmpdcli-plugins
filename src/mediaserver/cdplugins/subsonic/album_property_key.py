@@ -16,9 +16,10 @@
 
 import copy
 from collections.abc import Callable
-from enum import Enum
-from typing import Any, ClassVar
+from enum import Enum, auto
+from typing import Any, ClassVar, NamedTuple
 
+import config
 from audio_codec import LosslessStatus, ResolutionStatus
 
 
@@ -29,23 +30,12 @@ class KeySortType(Enum):
     KEY_SORT_TYPE_OCCURRENCE = 3
 
 
-class _KeySortModeData:
-
-    def __init__(self, sort_type: KeySortType, reverse: bool):
-        self.__sort_type: KeySortType = sort_type
-        self.__reverse: bool = reverse
-
-    @property
-    def sort_type(self) -> KeySortType:
-        return self.__sort_type
-
-    @property
-    def reverse(self) -> bool:
-        return self.__reverse
+class _KeySortModeData(NamedTuple):
+    sort_type: KeySortType
+    reverse: bool
 
 
 class KeySortMode(Enum):
-
     SORT_NONE = _KeySortModeData(sort_type=KeySortType.KEY_SORT_TYPE_NONE, reverse=False)
     SORT_DEFAULT = _KeySortModeData(sort_type=KeySortType.KEY_SORT_TYPE_STRING, reverse=False)
     SORT_REVERSE = _KeySortModeData(sort_type=KeySortType.KEY_SORT_TYPE_STRING, reverse=True)
@@ -59,46 +49,18 @@ class KeySortMode(Enum):
         return self.value
 
 
-class _AlbumPropertyKeyData:
-
-    def __init__(
-            self,
-            property_key: str | None = None,
-            display_value: str | None = None,
-            max_items: int = 100,
-            key_value_sort_mapper: Callable[[str], Any] | None = None,
-            key_value_formatter: Callable[[str], str | None] | None = None,
-            key_sort_mode: KeySortMode = KeySortMode.SORT_NONE):
-        self.__property_key: str | None = property_key
-        self.__display_value: str | None = display_value
-        self.__max_items: int = max_items
-        self.__key_value_sort_mapper: Callable[[str], Any] | None = key_value_sort_mapper
-        self.__key_value_formatter: Callable[[str], str | None] | None = key_value_formatter
-        self.__key_sort_mode: KeySortMode = key_sort_mode
-
-    @property
-    def property_key(self) -> str | None:
-        return self.__property_key
-
-    @property
-    def display_value(self) -> str | None:
-        return self.__display_value
-
-    @property
-    def max_items(self) -> int:
-        return self.__max_items
-
-    @property
-    def key_value_sort_mapper(self) -> Callable[[str], str] | None:
-        return self.__key_value_sort_mapper
-
-    @property
-    def key_value_formatter(self) -> Callable[[str], str] | None:
-        return self.__key_value_formatter
-
-    @property
-    def key_sort_mode(self) -> KeySortMode:
-        return self.__key_sort_mode
+class _AlbumPropertyKeyData(NamedTuple):
+    property_key: str | None = None
+    display_value: str | None = None
+    max_items: int = 100
+    key_value_sort_mapper: Callable[[str], Any] | None = None
+    key_value_formatter: Callable[[str], str | None] | None = None
+    key_sort_mode: KeySortMode = KeySortMode.SORT_NONE
+    hide_none: bool = False
+    # generally hidden (but can be programmatically accessed, for example we do this for ARTIST_ID)
+    hidden: bool = False
+    # hidden in the initial page (the browser)
+    hidden_initially: bool = False
 
 
 class _BitDepthPropertyKeyHelper:
@@ -112,7 +74,8 @@ class _BitDepthPropertyKeyHelper:
             "24": "24 bit",
             "32": "32 bit"}
 
-    def format_value(v: str) -> str | None:
+    @staticmethod
+    def format_value(v: str | None) -> str | None:
         if not v:
             return None
         return _BitDepthPropertyKeyHelper._d.get(v, "")
@@ -124,6 +87,7 @@ class _ChannelCountPropertyKeyHelper:
             "1": "Mono",
             "2": "Stereo"}
 
+    @staticmethod
     def format_value(v: str) -> str | None:
         if not v:
             return None
@@ -155,54 +119,33 @@ def _sampling_rate_formatter(v: str) -> str:
         return f"{hz:g}Hz"
 
 
-class AlbumPropertyValueOccurrence:
+class AlbumPropertyValueOccurrence(NamedTuple):
+    property_value: str
+    album_count: int
+    is_missing_for_some: bool
+    representative_album_id: str
 
-    def __init__(
-            self,
-            property_value: str,
-            album_count: int,
-            is_missing_for_some: bool,
-            representative_album_id: str):
-        self.__property_value: str = property_value
-        self.__album_count: int = album_count
-        self.__is_missing_for_some: bool = is_missing_for_some
-        self.__representative_album_id: str = representative_album_id
 
-    @property
-    def property_value(self) -> str:
-        return self.__property_value
-
-    @property
-    def album_count(self) -> int:
-        return self.__album_count
-
-    @property
-    def is_missing_for_some(self) -> bool:
-        return self.__is_missing_for_some
-
-    @property
-    def representative_album_id(self) -> str:
-        return self.__representative_album_id
-
+class _ResolutionValueAndDesc(NamedTuple):
+    value: int
+    description: str
 
 class _ResolutionPropertyKeyHelper:
 
-    _d: ClassVar[dict[str, tuple[int, str]]] = {
-            ResolutionStatus.HIRES.value: (2, "HiRes"),
-            ResolutionStatus.STD.value: (1, "Standard"),
-            ResolutionStatus.LOW.value: (0, "Low")}
+    _d: ClassVar[dict[str, _ResolutionValueAndDesc]] = {
+            ResolutionStatus.HIRES.value: _ResolutionValueAndDesc(2, "HiRes"),
+            ResolutionStatus.STD.value: _ResolutionValueAndDesc(1, "Standard"),
+            ResolutionStatus.LOW.value: _ResolutionValueAndDesc(0, "Low")}
 
-    _fallback: tuple[int, str] = _d.get(ResolutionStatus.LOW.value)
+    _fallback: _ResolutionValueAndDesc = _d[ResolutionStatus.LOW.value]
 
+    @staticmethod
     def get_sort_value(v: str) -> int:
-        return _ResolutionPropertyKeyHelper._d.get(
-            v,
-            _ResolutionPropertyKeyHelper._fallback)[0]
+        return _ResolutionPropertyKeyHelper._d.get(v, _ResolutionPropertyKeyHelper._fallback).value
 
-    def format_value(v: str) -> int:
-        return _ResolutionPropertyKeyHelper._d.get(
-            v,
-            _ResolutionPropertyKeyHelper._fallback)[1]
+    @staticmethod
+    def format_value(v: str) -> str:
+        return _ResolutionPropertyKeyHelper._d.get(v, _ResolutionPropertyKeyHelper._fallback).description
 
 # gives a value to the resolution status str
 # so we can sort it more precisely
@@ -214,24 +157,27 @@ def _resolution_status_formatter(v: str) -> str | None:
     return _ResolutionPropertyKeyHelper.format_value(v)
 
 
+class _LosslessValueAndDesc(NamedTuple):
+    value: int
+    description: str
+
+
 class _LosslessPropertyKeyHelper:
 
-    _d: ClassVar[dict[str, tuple[int, str]]] = {
-            LosslessStatus.LOSSLESS.value: (2, "Lossless"),
-            LosslessStatus.MIXED.value: (1, "Mixed"),
-            LosslessStatus.LOSSY.value: (0, "Lossy")}
+    _d: ClassVar[dict[str, _LosslessValueAndDesc]] = {
+            LosslessStatus.LOSSLESS.value: _LosslessValueAndDesc(2, "Lossless"),
+            LosslessStatus.MIXED.value: _LosslessValueAndDesc(1, "Mixed"),
+            LosslessStatus.LOSSY.value: _LosslessValueAndDesc(0, "Lossy")}
 
-    _fallback: tuple[int, str] = _d.get(LosslessStatus.LOSSY.value)
+    _fallback: _LosslessValueAndDesc = _d[LosslessStatus.LOSSY.value]
 
+    @staticmethod
     def get_sort_value(v: str) -> int:
-        return _LosslessPropertyKeyHelper._d.get(
-            v,
-            _LosslessPropertyKeyHelper._fallback)[0]
+        return _LosslessPropertyKeyHelper._d.get(v, _LosslessPropertyKeyHelper._fallback).value
 
-    def format_value(v: str) -> int:
-        return _LosslessPropertyKeyHelper._d.get(
-            v,
-            _LosslessPropertyKeyHelper._fallback)[1]
+    @staticmethod
+    def format_value(v: str) -> str:
+        return _LosslessPropertyKeyHelper._d.get(v, _LosslessPropertyKeyHelper._fallback).description
 
 # gives a value to the resolution status str
 # so we can sort it more precisely
@@ -244,27 +190,36 @@ def _lossless_status_formatter(v: str) -> str | None:
 
 
 class AlbumPropertyKey(Enum):
-
     GENRE = _AlbumPropertyKeyData(display_value="Genre")
     MOOD = _AlbumPropertyKeyData(display_value="Mood")
-    LABEL_INITIAL = _AlbumPropertyKeyData(display_value="Label (Initial)")
-    LABEL = _AlbumPropertyKeyData(display_value="Label")
+    GROUPINGS = _AlbumPropertyKeyData(
+        display_value="Grouping",
+        key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE)
+    LABEL_INITIAL_F1 = _AlbumPropertyKeyData(display_value="Label (First letter)")
+    LABEL_INITIAL_F2 = _AlbumPropertyKeyData(display_value="Label (First two letters)")
+    LABEL_INITIAL_F3 = _AlbumPropertyKeyData(display_value="Label (First three letters)")
+    LABEL = _AlbumPropertyKeyData(
+        display_value="Label",
+        key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE)
     DECADE = _AlbumPropertyKeyData(display_value="Decade")
     YEAR = _AlbumPropertyKeyData(display_value="Year")
+    ALBUM_ARTIST_WORD_INITIAL_F1 = _AlbumPropertyKeyData(display_value="Album Artist (word first)")
     ALBUM_ARTIST = _AlbumPropertyKeyData(display_value="Album Artist")
-    ALBUM_TITLE = _AlbumPropertyKeyData(display_value="Album Title")
+    ALBUM_ARTIST_ID = _AlbumPropertyKeyData(display_value="Album Artist (id)", hidden=True)
+    ARTIST_WORD_INITIAL_F1 = _AlbumPropertyKeyData(display_value="Artist (word first)")
+    ARTIST = _AlbumPropertyKeyData(display_value="Artist")
+    ARTIST_ID = _AlbumPropertyKeyData(display_value="Artist (id)", hidden=True)
     ALBUM_VERSION = _AlbumPropertyKeyData(display_value="Album Version")
     ALBUM_MB_ID = _AlbumPropertyKeyData(display_value="MusicBrainz Id")
-    ARTIST = _AlbumPropertyKeyData(display_value="Artist")
-    ARTIST_CONTRIBUTOR = _AlbumPropertyKeyData(display_value="Artist/Contributor")
+    ALBUM_TITLE = _AlbumPropertyKeyData(display_value="Album Title")
+    ALBUM_TITLE_DURATION = _AlbumPropertyKeyData(display_value="Album Title [duration]")
+    ALBUM_TITLE_TRACK_COUNT = _AlbumPropertyKeyData(display_value="Album Title [tracks]")
+    ALBUM_TITLE_TRACK_COUNT_DURATION = _AlbumPropertyKeyData(display_value="Album Title [duration & tracks]")
+    ALBUM_TITLE_TRACK_STRUCTURE_HASH = _AlbumPropertyKeyData(display_value="Album Title [structural hash]")
+    CONTRIBUTOR_WORD_INITIAL_F1 = _AlbumPropertyKeyData(display_value="Contributor (word first)")
     CONTRIBUTOR = _AlbumPropertyKeyData(display_value="Contributor")
+    CONTRIBUTOR_ID = _AlbumPropertyKeyData(display_value="Contributor (id)", hidden=True)
     RELEASE_TYPE = _AlbumPropertyKeyData(display_value="Release Type")
-    QUALITY_BADGE = _AlbumPropertyKeyData(
-        display_value="Quality Badge",
-        key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE)
-    SUFFIX = _AlbumPropertyKeyData(
-        display_value="Suffix",
-        key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE)
     LOSSLESS_STATUS = _AlbumPropertyKeyData(
         display_value="Compression Type",
         key_value_formatter=_lossless_status_formatter,
@@ -275,20 +230,35 @@ class AlbumPropertyKey(Enum):
         key_value_formatter=_resolution_status_formatter,
         key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE,
         key_value_sort_mapper=_resolution_status_sort_mapper)
+    QUALITY_BADGE = _AlbumPropertyKeyData(
+        display_value="Quality Badge",
+        key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE,
+        hidden_initially=True)
+    SUFFIX = _AlbumPropertyKeyData(
+        display_value="Suffix",
+        key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE,
+        hidden_initially=True)
     BIT_DEPTH = _AlbumPropertyKeyData(
         display_value="Bit Depth",
         key_value_formatter=_bit_depth_formatter,
-        key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE)
+        key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE,
+        hidden_initially=True)
     SAMPLING_RATE = _AlbumPropertyKeyData(
         display_value="Sampling Rate",
         key_value_formatter=_sampling_rate_formatter,
-        key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE)
+        key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE,
+        hidden_initially=True)
     CHANNEL_COUNT = _AlbumPropertyKeyData(
         display_value="Channel Count",
         key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE,
-        key_value_formatter=_channel_count_formatter)
-    HAS_MUSICBRAINZ = _AlbumPropertyKeyData(display_value="MusicBrainz Album Id")
-    HAS_COVER_ART = _AlbumPropertyKeyData(display_value="Cover Art")
+        key_value_formatter=_channel_count_formatter,
+        hidden_initially=True)
+    HAS_MUSICBRAINZ = _AlbumPropertyKeyData(
+        display_value="MusicBrainz Album Id",
+        hidden=True)
+    HAS_COVER_ART = _AlbumPropertyKeyData(
+        display_value="Cover Art",
+        hidden=True)
 
     @property
     def property_key(self) -> str:
@@ -312,14 +282,26 @@ class AlbumPropertyKey(Enum):
         return self.value.key_sort_mode
 
     @property
-    def key_value_formatter(self) -> Callable[[str], str] | None:
+    def key_value_formatter(self) -> Callable[[str], str | None] | None:
         return self.value.key_value_formatter
 
     @property
     def key_value_sort_mapper(self) -> Callable[[str], Any] | None:
         return self.value.key_value_sort_mapper
 
-    def format_key_value(self, key_value: str) -> str:
+    @property
+    def hide_none(self) -> bool:
+        return self.value.hide_none
+
+    @property
+    def hidden(self) -> bool:
+        return self.value.hidden
+
+    @property
+    def hidden_initially(self) -> bool:
+        return self.value.hidden_initially
+
+    def format_key_value(self, key_value: str) -> str | None:
         return key_value if self.value.key_value_formatter is None else self.value.key_value_formatter(key_value)
 
     def sort_key_values(self, value_occurrence_list: list[AlbumPropertyValueOccurrence]) -> list[AlbumPropertyValueOccurrence]:
@@ -358,52 +340,16 @@ def get_album_property_key(property_key: str) -> AlbumPropertyKey | None:
     return None
 
 
-class AlbumPropertyKeyValue:
-
-    def __init__(
-            self,
-            key: str,
-            value: str):
-        self.__key: str = key
-        self.__value: str = value
-
-    @property
-    def key(self) -> str:
-        return self.__key
-
-    @property
-    def value(self) -> str:
-        return self.__value
+class AlbumPropertyKeyValue(NamedTuple):
+    key: str
+    value: str | None
 
 
-class AlbumPropertyKeyOccurrence:
-
-    def __init__(
-            self,
-            property_key: str,
-            property_value_count: int,
-            is_missing_for_some: bool,
-            representative_album_id: str):
-        self.__property_key: str = property_key
-        self.__property_value_count: int = property_value_count
-        self.__is_missing_for_some: bool = is_missing_for_some
-        self.__representative_album_id: str = representative_album_id
-
-    @property
-    def property_key(self) -> str:
-        return self.__property_key
-
-    @property
-    def property_value_count(self) -> int:
-        return self.__property_value_count
-
-    @property
-    def is_missing_for_some(self) -> bool:
-        return self.__is_missing_for_some
-
-    @property
-    def representative_album_id(self) -> str:
-        return self.__representative_album_id
+class AlbumPropertyKeyOccurrence(NamedTuple):
+    property_key: str
+    property_value_count: int
+    is_missing_for_some: bool
+    representative_album_id: str
 
 
 def condition_list_contains_negative(condition_list: list[AlbumPropertyKeyValue], album_property_key: str) -> bool:
@@ -434,40 +380,95 @@ def condition_list_contains_positive(
     return False
 
 
-class _AlbumPropertyKeySelectionRequirementData:
+class AlbumPropertyKeyListReqOperator(Enum):
+    REQ_AND = auto(),
+    REQ_OR = auto()
 
-    def __init__(self, property_key: AlbumPropertyKey, req_value_on_keys: list[AlbumPropertyKey]):
-        self._property_key: AlbumPropertyKey = property_key
-        self._req_value_on_keys: list[AlbumPropertyKey] = req_value_on_keys
 
-    @property
-    def property_key(self) -> AlbumPropertyKey:
-        return self._property_key
-
-    @property
-    def req_value_on_keys(self) -> list[AlbumPropertyKey]:
-        return self._req_value_on_keys
+class _AlbumPropertyKeySelectionRequirementData(NamedTuple):
+    property_key: AlbumPropertyKey
+    req_value_on_keys: list[AlbumPropertyKey]
+    req_operator: AlbumPropertyKeyListReqOperator = AlbumPropertyKeyListReqOperator.REQ_AND
 
 
 class AlbumPropertyKeySelectionRequirement(Enum):
-
-    ALBUM_TITLE_REQUIRES_ALBUM_ARTIST = _AlbumPropertyKeySelectionRequirementData(
+    ALBUM_TITLE_REQUIRES_ARTIST = _AlbumPropertyKeySelectionRequirementData(
         property_key=AlbumPropertyKey.ALBUM_TITLE,
-        req_value_on_keys=[AlbumPropertyKey.ALBUM_ARTIST])
+        req_value_on_keys=[
+            AlbumPropertyKey.ALBUM_ARTIST,
+            AlbumPropertyKey.ARTIST,
+            AlbumPropertyKey.ALBUM_ARTIST_ID,
+            AlbumPropertyKey.ARTIST_ID],
+        req_operator=AlbumPropertyKeyListReqOperator.REQ_OR)
 
-    ALBUM_VERSION_REQUIRES_ALBUM_ARTIST = _AlbumPropertyKeySelectionRequirementData(
+    ALBUM_VERSION_REQUIRES_ARTIST = _AlbumPropertyKeySelectionRequirementData(
         property_key=AlbumPropertyKey.ALBUM_VERSION,
-        req_value_on_keys=[AlbumPropertyKey.ALBUM_ARTIST])
+        req_value_on_keys=[
+            AlbumPropertyKey.ALBUM_ARTIST,
+            AlbumPropertyKey.ARTIST,
+            AlbumPropertyKey.ALBUM_ARTIST_ID,
+            AlbumPropertyKey.ARTIST_ID],
+        req_operator=AlbumPropertyKeyListReqOperator.REQ_OR)
 
-    ALBUM_MB_ID_REQUIRES_ALBUM_ARTIST_TITLE = _AlbumPropertyKeySelectionRequirementData(
+    ALBUM_MB_ID_REQUIRES_ARTIST = _AlbumPropertyKeySelectionRequirementData(
         property_key=AlbumPropertyKey.ALBUM_MB_ID,
         req_value_on_keys=[
             AlbumPropertyKey.ALBUM_ARTIST,
-            AlbumPropertyKey.ALBUM_TITLE])
+            AlbumPropertyKey.ARTIST,
+            AlbumPropertyKey.ALBUM_ARTIST_ID,
+            AlbumPropertyKey.ARTIST_ID],
+        req_operator=AlbumPropertyKeyListReqOperator.REQ_OR)
 
-    YEAR_REQUIRES_DECADE = _AlbumPropertyKeySelectionRequirementData(
+    HAS_COVER_ART_REQUIRES_ARTIST = _AlbumPropertyKeySelectionRequirementData(
+        property_key=AlbumPropertyKey.HAS_COVER_ART,
+        req_value_on_keys=[
+            AlbumPropertyKey.ALBUM_ARTIST,
+            AlbumPropertyKey.ARTIST,
+            AlbumPropertyKey.ALBUM_ARTIST_ID,
+            AlbumPropertyKey.ARTIST_ID],
+        req_operator=AlbumPropertyKeyListReqOperator.REQ_OR)
+
+    ALBUM_MB_ID_REQUIRES_TITLE = _AlbumPropertyKeySelectionRequirementData(
+        property_key=AlbumPropertyKey.ALBUM_MB_ID,
+        req_value_on_keys=[AlbumPropertyKey.ALBUM_TITLE])
+
+    YEAR_REQUIRES_ARTIST_OR_DECADE = _AlbumPropertyKeySelectionRequirementData(
         property_key=AlbumPropertyKey.YEAR,
-        req_value_on_keys=[AlbumPropertyKey.DECADE])
+        req_value_on_keys=[
+            AlbumPropertyKey.ALBUM_ARTIST,
+            AlbumPropertyKey.ALBUM_ARTIST_ID,
+            AlbumPropertyKey.ARTIST,
+            AlbumPropertyKey.ARTIST_ID,
+            AlbumPropertyKey.DECADE],
+        req_operator=AlbumPropertyKeyListReqOperator.REQ_OR)
+
+    ALBUM_TITLE_DURATION_REQUIRES_TITLE = _AlbumPropertyKeySelectionRequirementData(
+        property_key=AlbumPropertyKey.ALBUM_TITLE_DURATION,
+        req_value_on_keys=[AlbumPropertyKey.ALBUM_TITLE])
+
+    ALBUM_TITLE_TRACK_COUNT_REQUIRES_TITLE = _AlbumPropertyKeySelectionRequirementData(
+        property_key=AlbumPropertyKey.ALBUM_TITLE_TRACK_COUNT,
+        req_value_on_keys=[AlbumPropertyKey.ALBUM_TITLE])
+
+    ALBUM_TITLE_DURATION_TRACK_COUNT_REQUIRES_TITLE = _AlbumPropertyKeySelectionRequirementData(
+        property_key=AlbumPropertyKey.ALBUM_TITLE_TRACK_COUNT_DURATION,
+        req_value_on_keys=[AlbumPropertyKey.ALBUM_TITLE])
+
+    ALBUM_TITLE_TRACK_STRUCTURE_HASH_REQUIRES_TITLE = _AlbumPropertyKeySelectionRequirementData(
+        property_key=AlbumPropertyKey.ALBUM_TITLE_TRACK_STRUCTURE_HASH,
+        req_value_on_keys=[AlbumPropertyKey.ALBUM_TITLE])
+
+    ALBUM_ARTIST_ID_REQUIRES = _AlbumPropertyKeySelectionRequirementData(
+        property_key=AlbumPropertyKey.ALBUM_ARTIST_ID,
+        req_value_on_keys=[AlbumPropertyKey.ALBUM_ARTIST])
+
+    ARTIST_ID_REQUIRES = _AlbumPropertyKeySelectionRequirementData(
+        property_key=AlbumPropertyKey.ARTIST_ID,
+        req_value_on_keys=[AlbumPropertyKey.ARTIST])
+
+    CONTRIBUTOR_ID_REQUIRES = _AlbumPropertyKeySelectionRequirementData(
+        property_key=AlbumPropertyKey.CONTRIBUTOR_ID,
+        req_value_on_keys=[AlbumPropertyKey.CONTRIBUTOR])
 
     @property
     def property_key(self) -> AlbumPropertyKey:
@@ -477,8 +478,58 @@ class AlbumPropertyKeySelectionRequirement(Enum):
     def req_value_on_keys(self) -> list[AlbumPropertyKey]:
         return self.value.req_value_on_keys
 
+    @property
+    def req_operator(self) -> AlbumPropertyKeyListReqOperator:
+        return self.value.req_operator
 
-album_property_key_selection_req_dict: dict[AlbumPropertyKey, list[AlbumPropertyKey]] = {
-    member.property_key: member.req_value_on_keys
-    for member in AlbumPropertyKeySelectionRequirement
-}
+
+def get_filtered_enabled_album_property_key_list(
+        condition_list: list[AlbumPropertyKeyValue] | None = None,
+        visible_only: bool = True,
+        print_function: Callable[[str], None] | None = None) -> list[AlbumPropertyKey]:
+    def do_print(msg: str):
+        if print_function is not None:
+            print_function(f"get_filtered_enabled_album_property_key_list {msg}")
+    # start from the enabled keys (not all of the AlbumPropertyKey enumerated)
+    key_list: list[AlbumPropertyKey] = config.get_enabled_album_property_key_list()
+    value_key_list: list[str] = [x.key for x in (condition_list if condition_list else [])]
+    do_print(f"value_key_list = [{value_key_list}]")
+    res: list[AlbumPropertyKey] = []
+    # filter using requirements
+    curr: AlbumPropertyKey
+    for curr in key_list:
+        filtered_out: bool = False
+        # does the key have some requirements?
+        curr_req: AlbumPropertyKeySelectionRequirement
+        for curr_req in AlbumPropertyKeySelectionRequirement:
+            # does it apply?
+            if curr_req.property_key != curr:
+                # no, move on
+                continue
+            do_print(f"[{curr.property_key}] processing requirement [{curr_req.name}] with operator [{curr_req.req_operator}]")
+            req_list: list[AlbumPropertyKey] = curr_req.req_value_on_keys
+            # and
+            if AlbumPropertyKeyListReqOperator.REQ_AND == curr_req.req_operator:
+                # all required must be set
+                for req in req_list:
+                    do_print(f"[{curr.property_key}] verifying [{req.property_key}] to be in [{value_key_list}] ...")
+                    if not req.property_key in value_key_list:
+                        do_print(f"[{curr.property_key}] requires [{req.property_key}] -> filtered out")
+                        filtered_out = True
+            # or
+            elif AlbumPropertyKeyListReqOperator.REQ_OR == curr_req.req_operator:
+                # at least one must be set
+                at_least_one_set: bool = False
+                for req in req_list:
+                    do_print(f"[{curr.property_key}] verifying [{req.property_key}] to be in [{value_key_list}] ...")
+                    if req.property_key in value_key_list:
+                        do_print(f"[{curr.property_key}] requires [{req.property_key}] -> filtered in")
+                        at_least_one_set = True
+                        break
+                filtered_out = not at_least_one_set
+        if not filtered_out:
+            res.append(curr)
+    if visible_only:
+        res = [x for x in res if not x.hidden]
+    do_print(f"[{[x.property_key for x in key_list]}] -> [{[x.property_key for x in res]}]")
+    return res
