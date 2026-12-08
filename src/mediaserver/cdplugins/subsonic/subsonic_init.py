@@ -162,9 +162,11 @@ def subsonic_init():
             msgproc.log(f"pkg_datadir: [{pkg_datadir}]")
             src_path: str = (f"{pkg_datadir}/cdplugins/{constants.PluginConstant.PLUGIN_NAME.value}")
             src_static_images_path: str = f"{src_path}/images/static"
-            for img in ["unknown-artist.svg", "unknown-cover.svg"]:
+            for img in ["unknown-artist.jpg", "unknown-cover.jpg"]:
+                msgproc.log(f"subsonic_init copying [{img}] to [{images_static_dir}] ...")
                 shutil.copyfile(f"{src_static_images_path}/{img}",
                                 f"{images_static_dir}/{img}")
+                msgproc.log(f"subsonic_init copied [{img}] to [{images_static_dir}].")
         else:
             msgproc.log("WebServer not available")
         init_success = True
