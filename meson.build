@@ -188,8 +188,6 @@ upmpdcli_data = files(
 )
 install_data(upmpdcli_data, install_dir: get_option('datadir') / 'upmpdcli')
 
-install_data('src/upmpdcli.conf-dist', install_dir: '/etc')
-
 install_subdir(
   'rdpl2stream',
   install_dir: get_option('datadir') / 'upmpdcli',
