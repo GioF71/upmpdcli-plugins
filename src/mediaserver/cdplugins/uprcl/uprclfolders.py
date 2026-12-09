@@ -430,7 +430,7 @@ class Folders(object):
         dirdoc = _docforpath(folderpath, True)
         folderidx, _ = self._stat(dirdoc)
         if folderidx < 0:
-            uplog(f"_folderart: folder not found: {folderpath}")
+            #uplog(f"_folderart: folder not found: {folderpath}")
             return None
 
         foldercontents = self._dirvec[folderidx].keys()

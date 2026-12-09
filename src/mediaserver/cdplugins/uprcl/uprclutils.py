@@ -242,7 +242,9 @@ def docfolder(doc):
     path = doc["url"][7:]
     if doc["mtype"] != "inode/directory":
         path = os.path.dirname(path)
-    if path[-1] != "/"[0]:
+    if not path:
+        return "/"
+    if path != "/" and path[-1] != "/"[0]:
         path += "/"
     return path
 
