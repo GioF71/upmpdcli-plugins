@@ -95,7 +95,9 @@ def static(filepath):
 class Streamer(object):
     def __init__(self, root):
         self.root = root.replace("\\:", ":")
-
+        if not self.root.endswith("/"):
+            self.root += "/"
+            
     def __call__(self, filepath):
         if not _checkhost():
             return bottle.HTTPResponse(status=404)
@@ -118,19 +120,29 @@ class Streamer(object):
         # Binary paths: transmitted as follows (See bottle._handle())
         #   binarypath->binarypath.decode('latin1')->urlquote()->NETWORK->
         #   urlunquote()->encode('latin1').decode('utf-8', 'ignore')
-        # If there are non utf-8 characters in the path, the result is
-        # missing them, and file access fails. However, we get the
-        # binary result from urlunquote)_ in the 'bottle.raw_path'
-        # request environment variable, and try to use it if the
-        # normal path is not accessible.
-        fullpath = os.path.join(self.root, filepath)
+        # If there are non utf-8 characters in the path, the result is missing them, and file access
+        # fails. However, we get the binary result from urlunquote() in the 'bottle.raw_path'
+        # request environment variable, and try to use it if the normal path is not accessible.
+        # Passing the absolute path to bottle with a / root means that we need to perform the
+        # in-tree check ourselves.
+
+        fullpath = os.path.abspath(os.path.join(self.root, filepath))
+        #uplog(f"self.root {self.root} fullpath {fullpath}")
         root = "/"
-        if not os.path.exists(fullpath):
+        if os.path.exists(fullpath):
+            if fullpath != self.root and not fullpath.startswith(self.root):
+                uplog("uprcl: not in tree: %s" % fullpath)
+                return bottle.HTTPResponse(status=404)
+        else:
             fullpath = bottle.request.environ.get("bottle.raw_path")
             fullpath = fullpath.encode("latin1")
             root = b"/"
             if not os.path.exists(fullpath):
                 uplog("uprcl: no such file: %s" % fullpath)
+                return bottle.HTTPResponse(status=404)
+            eselfroot = self.root.encode("UTF-8")
+            if fullpath != eselfroot and not fullpath.startswith(eselfroot):
+                uplog("uprcl: not in tree: %s" % fullpath)
                 return bottle.HTTPResponse(status=404)
 
         uplog(f"Streaming: {fullpath}")
