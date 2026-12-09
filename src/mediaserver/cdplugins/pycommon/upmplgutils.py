@@ -56,10 +56,11 @@ def direntry(
         searchable="1",
         date=None,
         description=None,
-        genre=None,
+        genre=None
 ):
     """Create container entry in format expected by parent"""
-    # uplog(f"rcldirentry: id {id} pid {pid} tt {title} date {date} clss {upnpclass} artist {artist} arturi {arturi}")
+    #uplog(f"direntry: id [{id}] pid [{pid}] tt [{title}] date [{date}] clss [{upnpclass}] "
+    #      f"artist [{artist}] arturi [{arturi}] genre [{genre}]")
     ret = {"id": id, "pid": pid, "tt": title, "tp": "ct", "searchable": searchable}
     if arturi:
         ret["upnp:albumArtURI"] = arturi

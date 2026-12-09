@@ -316,7 +316,7 @@ class Tagged(object):
                 where += """ AND albtdisc IS NULL"""
 
         stmt = (
-            """SELECT album_id, albtitle, albarturi, albdate, artist.value
+            """SELECT album_id, albtitle, albarturi, albdate, artist.value, albgenre
         FROM albums LEFT JOIN artist ON artist.artist_id = albums.artist_id
         %s ORDER BY albtitle"""
             % where
@@ -335,6 +335,7 @@ class Tagged(object):
                     arturi=r[2],
                     date=r[3],
                     artist=r[4],
+                    genre=r[5],
                     upnpclass=_albumclass,
                 )
             )
@@ -345,7 +346,7 @@ class Tagged(object):
     def direntryforalbid(self, albid, title=None):
         intalbid = int(albid)
         c = self._conn.cursor()
-        stmt = """SELECT album_id, albtitle, albarturi, albdate, artist.value
+        stmt = """SELECT album_id, albtitle, albarturi, albdate, artist.value, albgenre
         FROM albums LEFT JOIN artist ON artist.artist_id = albums.artist_id
         WHERE album_id = ? AND albtdisc is NULL  ORDER BY albtitle"""
         args = (intalbid,)
@@ -362,6 +363,7 @@ class Tagged(object):
                 arturi=r[2],
                 date=r[3],
                 artist=r[4],
+                genre=r[5],
                 upnpclass=_albumclass,
             )
         return None

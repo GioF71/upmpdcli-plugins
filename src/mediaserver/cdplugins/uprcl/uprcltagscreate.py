@@ -128,7 +128,7 @@ def _createsqdb(conn):
         # artist_id is for an album_artist, either explicit from an albumartist attribute or
         # implicit if all tracks have the same artist attribute
         "artist_id INT,"
-        "albtitle TEXT, albfolder TEXT, albdate TEXT, albarturi TEXT,"
+        "albtitle TEXT, albfolder TEXT, albdate TEXT, albarturi TEXT, albgenre TEXT,"
         # During creation, albalb is non null only the elements of a merged album, and is the
         # album_id id for the parent. It is set by the album merging pass. When the album merge is
         # done, albalb is set to album_id for all remaining (single-disc, non merged) albums.
@@ -387,7 +387,7 @@ def _updatealbartistlist(conn, album_id, rowids):
 
 # Setting album covers needs to wait until we have scanned all tracks so that we can select
 # a consistant embedded art (first track in path order), as recoll scanning is in unsorted
-# directory order.
+# directory order. Also set a genre while we're at scanning the tracks.
 def _setalbumcovers(conn, folders):
     rcldocs = folders.rcldocs()
     c = conn.cursor()
@@ -398,19 +398,40 @@ def _setalbumcovers(conn, folders):
         c1 = conn.cursor()
         stmt = """SELECT docidx FROM tracks WHERE album_id = ? ORDER BY path"""
         c1.execute(stmt, (albid,))
+        arturidone = True
+        genredone = False
+        albgenre = None
+        albhasgenre = False
         for r1 in c1:
             docidx = r1[0]
             doc = rcldocs[docidx]
-            arturi = folders.docarturi(
-                doc,
-                preferfolder=True,
-                albtitle=albtitle,
-            )
-            if arturi:
-                cupd = conn.cursor()
-                # uplog(f"Setting albid {albid} albarturi to {arturi}")
-                cupd.execute("UPDATE albums SET albarturi = ?  WHERE album_id = ?", (arturi, albid))
+            if albgenre is None:
+                if doc["genre"]:
+                    albgenre = doc["genre"]
+                    albhasgenre = True
+            else:
+                if doc["genre"] and doc["genre"] != albgenre:
+                    albhasgenre = False
+                    genredone = True
+            if not arturidone:
+                arturi = folders.docarturi(
+                    doc,
+                    preferfolder=True,
+                    albtitle=albtitle,
+                )
+                if arturi:
+                    cupd = conn.cursor()
+                    # uplog(f"Setting albid {albid} albarturi to {arturi}")
+                    cupd.execute("UPDATE albums SET albarturi = ?  WHERE album_id = ?",
+                                 (arturi, albid))
+                    arturidone = True
+            if genredone and arturidone:
                 break
+        if albhasgenre and albgenre:
+            cupd = conn.cursor()
+            #uplog(f"SETTING ALBGENRE {albgenre} for albid {albid}")
+            cupd.execute("UPDATE albums SET albgenre = ?  WHERE album_id = ?",
+                                 (albgenre, albid))
 
 
 # After the pass on tracks, look for all albums where the album artist is not set but all the tracks
