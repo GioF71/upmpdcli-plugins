@@ -354,19 +354,16 @@ std::string CDPluginServices::pluginRootFromObjid(const std::string& objid)
 
 void ContentDirectory::Internal::maybeStartSomePlugins(bool enabled)
 {
-    // If enabled is false, no service is locally enabled, we are
-    // working for ohcredentials. In the previous version, we
-    // explicitely started the microhttpd daemon in this case (only as
-    // we'll need it before any plugin is created.
-    //
-    // The problem was that, if we do have plugins enabled (and not
-    // autostarted) but the first access is through OHCredentials, the
-    // microhttp server will not be running and the connection from
-    // the renderer will fail. Could not find a way to fix this. We'd
-    // need to trigger the proxy start from the credentials service
-    // (in the other process!) on first access. So just always run the
-    // Proxy. Only inconvenient is that it opens one more port. 
-    // This is rather messy.
+    // When called, we always start the stream proxy.
+    // Either we are called from main->startMediaServer->new MediaServer:
+    //   - because at least one plugin is configured (enabled will be true)
+    //   - or because this is required from the command line options (a bit weird but possible)
+    // Or we are called from the credentials service on the first login call (lazy start). In this
+    // case enabled is false.
+    // If no plugin is enabled and no explicit option is set, we are not called at all. This is a
+    // change from previous versions where we could be called in main with no good reason.
+    // There is still a lazy start done in the plugin startups, but it only checks that the proxy is
+    // running, it was started here.
     PlgWithSlave::maybeStartProxy(this->service);
     
     for (auto& entry : rootdir) {

@@ -76,10 +76,12 @@ static const char usage[] =
     "\n"
     ;
 
-// We can implement a Media Server in addition to the Renderer, for
-// accessing streaming services. This can happen in several modes. In
-// all cases, the Media Server is only created if the configuration
-// file does have parameters set for streaming services.
+// We can implement a Media Server in addition to the Renderer, for accessing streaming
+// services. This can happen in several modes. In all cases, a full Media Server is only created if
+// the configuration file does have parameters set for streaming services. A "partial" media server
+// may be created even in RdrOnly mode if required by the OpenHome Credentials service: we use its
+// streaming (not UPnP) HTTP server for redirecting/proxying media access.
+
 // - -m 0, -m 4 combined/multidev: implement the Media Server and
 //   Media Renderers, as enabled by the configuration, as separate
 //   root devices.
@@ -87,7 +89,8 @@ static const char usage[] =
 //    Media Server even if the configuration indicates it is needed
 //    (this is not used in normal situations, just edit the config
 //    instead!)
-// - -m 2, MSOnly Media Server only.
+// - -m 2, MSOnly Media Server only. The openhome and upnpav parameters from the config
+//         will be ignored and no renderer will be created even if they are set.
 // - -m 3, combined/embedded: implement the Media Server
 //    as an embedded device. This works just fine with, for example,
 //    upplay, but confuses most of the other Control Points.
@@ -435,10 +438,9 @@ int main(int argc, char *argv[])
     Logger::getTheLog("")->reopen(logfilename);
     Logger::getTheLog("")->setLogLevel(Logger::LogLevel(loglevel));
 
-    // If a streaming service is enabled, we need a Media
-    // Server. We let a static ContentDirectory method decide this
-    // for us. The way we then implement it depends on the command
-    // line option (see the enum comments near the top of the file):
+    // If a streaming service is enabled, we need a Media Server. We let a static ContentDirectory
+    // method decide this for us. The way we then implement it depends on the command line option
+    // (see the enum comments near the top of the file):
     bool inprocessms{false};
     bool msonly{false};
     // Call with testonly==true: no FS modifications (the necessary data is not
@@ -449,26 +451,30 @@ int main(int argc, char *argv[])
         inprocessms = true;
         msonly = true;
         break;
+    case RdrOnly:
+        inprocessms = false;
+        msonly = false;
+        break;
     case CombinedEmbedded:
         inprocessms = true;
         msonly = false;
         msroot = false;
         break;
-    case RdrOnly:
-        inprocessms = false;
-        msonly = false;
-        break;
     case CombinedMultiDev:
+        inprocessms = true;
+        msonly = false;
+        msroot = true;
+        break;
     case Default:
     default:
-        inprocessms = true;
+        inprocessms = enableMediaServer;
         msonly = false;
         msroot = true;
         break;
     }
 
-    // If neither OH nor AV are enabled, run as pure media server. This
-    // is another way to do it besides the -m option
+    // If neither OH nor AV are enabled, run as pure media server.
+    // This is another way to do it besides the -m option
     if (!enableOH && !enableAV) {
         msonly = true;
         inprocessms = true;
