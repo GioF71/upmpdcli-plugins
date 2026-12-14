@@ -219,6 +219,9 @@ public:
     void endOfList();
     /** Find param widget associated with given variable name */
     ConfParamW *findParamW(const QString& varname);
+    QVBoxLayout *getVBoxLayout() {
+        return m_vboxlayout;
+    }
 private:
     QVBoxLayout *m_vboxlayout;
     std::vector<ConfParamW *> m_params;
