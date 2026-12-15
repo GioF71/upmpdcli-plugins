@@ -354,7 +354,8 @@ std::string CDPluginServices::pluginRootFromObjid(const std::string& objid)
 
 void ContentDirectory::Internal::maybeStartSomePlugins(bool enabled)
 {
-    // When called, we always start the stream proxy.
+    PRETEND_USE(enabled);
+    // When called, we always start the stream proxy. enabled is now ignored.
     // Either we are called from main->startMediaServer->new MediaServer:
     //   - because at least one plugin is configured (enabled will be true)
     //   - or because this is required from the command line options (a bit weird but possible)
