@@ -252,7 +252,11 @@ class AlbumPropertyKey(Enum):
         display_value="Channel Count",
         key_sort_mode=KeySortMode.SORT_OCCURRENCE_REVERSE,
         key_value_formatter=_channel_count_formatter,
-        hidden_initially=True)
+        hidden_initially=False)
+    ALBUM_DIRECTORY_COUNT = _AlbumPropertyKeyData(
+        display_value="Directory Count",
+        key_sort_mode=KeySortMode.SORT_INTEGER_REVERSE,
+        hidden_initially=False)
     HAS_MUSICBRAINZ = _AlbumPropertyKeyData(
         display_value="MusicBrainz Album Id",
         hidden=True)

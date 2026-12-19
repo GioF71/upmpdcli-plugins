@@ -19,9 +19,6 @@ from enum import Enum, auto
 
 import idgenerator
 
-import config
-import constants
-
 
 class ElementTypeException(Exception):
     """Raised when a ElementType error occurs."""
@@ -80,14 +77,7 @@ class ElementType(Enum):
 
     @property
     def element_name(self) -> str:
-        # if MINIMIZE_IDENTIFIER_LENGTH is True
-        # we return the name of the enum because it will be encoded anyway
-        # otherwise return the short __element_name which is a
-        # base encoded string of the auto() value
-        if config.get_config_param_as_bool(constants.ConfigParam.MINIMIZE_IDENTIFIER_LENGTH):
-            return self.name
-        else:
-            return self.__element_name
+        return self.name
 
 
 def get_element_type_by_name(element_name: str) -> ElementType:

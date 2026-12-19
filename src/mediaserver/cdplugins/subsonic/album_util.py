@@ -47,7 +47,7 @@ class Starter(Enum):
     VOL = 6
 
 
-def __is_int(value: str) -> bool:
+def _is_int(value: str) -> bool:
     try:
         # converting to integer
         int(value)
@@ -62,7 +62,7 @@ def _ignorable(last_path: str) -> bool:
         # does it start with name, and is there a number after that?
         if last_path.upper().startswith(name) and len(last_path) > len(name):
             potential_discnumber: str = last_path[len(name)]
-            if __is_int(potential_discnumber):
+            if _is_int(potential_discnumber):
                 return True
     # second case: start with a starter, then there is a number after a splitter
     for name in Starter.__members__:
@@ -70,7 +70,7 @@ def _ignorable(last_path: str) -> bool:
             splitted: list = split_string(last_path, __split_characters)
             if splitted is not None and len(splitted) >= 2:
                 last: str = splitted[1]
-                if __is_int(last):
+                if _is_int(last):
                     return True
     return False
 
@@ -125,7 +125,7 @@ class _Decorated_Song:
         return self._track
 
 
-def __compare_decorated_song(left: _Decorated_Song, right: _Decorated_Song) -> int:
+def _compare_decorated_song(left: _Decorated_Song, right: _Decorated_Song) -> int:
     cmp: int
     left_album: str = left.song.getAlbum() if left.song.getAlbum() else ""
     right_album: str = right.song.getAlbum() if right.song.getAlbum() else ""
@@ -279,7 +279,7 @@ def sort_song_list(song_list: list[Song]) -> SortSongListResult:
     codec_dict: dict[str, int] = creator.codec_dict
     codec_set_by_path: dict[str, set[str]] = creator.codec_set_by_path
     multi_codec = MultiCodecAlbum.YES if len(codec_dict) > 1 else MultiCodecAlbum.NO
-    dec_list.sort(key=cmp_to_key(__compare_decorated_song))
+    dec_list.sort(key=cmp_to_key(_compare_decorated_song))
     result: list[Song] = []
     current: _Decorated_Song
     for current in dec_list:

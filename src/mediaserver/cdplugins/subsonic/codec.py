@@ -18,7 +18,6 @@ import sqlite3
 from enum import Enum
 
 import config
-import constants
 import persistence
 from cache_type import CacheType
 from msgproc_provider import msgproc
@@ -33,52 +32,44 @@ class _CodecConstants(Enum):
 
 
 def encode(data: str) -> str:
-    if config.get_config_param_as_bool(constants.ConfigParam.MINIMIZE_IDENTIFIER_LENGTH):
-        encoded_name: str = base64_encode(data)
-        connection: sqlite3.Connection = persistence.get_working_connection(provided=None)
-        kv_list: list[persistence.KeyValueItem] = persistence.get_kv_items_by_value(
-            partition=CacheType.ITEM_IDENTIFIER_CODEC.cache_name,
-            value=encoded_name,
-            connection=connection)
-        if len(kv_list) > 1:
-            raise CodecException(f"Duplicate entries for [{encoded_name}]")
-        kv_item: persistence.KeyValueItem | None = kv_list[0] if len(kv_list) == 1 else None
-        k: str | None = None
-        if kv_item:
-            k = kv_item.key
-        else:
-            persistence.lock_immediate(connection=connection)
-            id_count: int = persistence.get_kv_partition_count(
-                partition=CacheType.ITEM_IDENTIFIER_CODEC.cache_name,
-                connection=connection)
-            new_id: str = str(id_count + 1)
-            persistence.save_kv_item(key_value_item=persistence.KeyValueItem(
-                partition=CacheType.ITEM_IDENTIFIER_CODEC.cache_name,
-                key=new_id,
-                value=encoded_name),
-                connection=connection,
-                do_commit=True)
-            k = str(new_id)
-        connection.close()
-        return k
+    encoded_name: str = base64_encode(data)
+    connection: sqlite3.Connection = persistence.get_working_connection(provided=None)
+    kv_list: list[persistence.KeyValueItem] = persistence.get_kv_items_by_value(
+        partition=CacheType.ITEM_IDENTIFIER_CODEC.cache_name,
+        value=encoded_name,
+        connection=connection)
+    if len(kv_list) > 1:
+        raise CodecException(f"Duplicate entries for [{encoded_name}]")
+    kv_item: persistence.KeyValueItem | None = kv_list[0] if len(kv_list) == 1 else None
+    k: str | None = None
+    if kv_item:
+        k = kv_item.key
     else:
-        # not using any database
-        return base64_encode(data)
+        persistence.lock_immediate(connection=connection)
+        id_count: int = persistence.get_kv_partition_count(
+            partition=CacheType.ITEM_IDENTIFIER_CODEC.cache_name,
+            connection=connection)
+        new_id: str = str(id_count + 1)
+        persistence.save_kv_item(key_value_item=persistence.KeyValueItem(
+            partition=CacheType.ITEM_IDENTIFIER_CODEC.cache_name,
+            key=new_id,
+            value=encoded_name),
+            connection=connection,
+            do_commit=True)
+        k = str(new_id)
+    connection.close()
+    return k
 
 
 def decode(id: str) -> str:
-    if config.get_config_param_as_bool(constants.ConfigParam.MINIMIZE_IDENTIFIER_LENGTH):
-        # must be in dict, otherwise we get an exception
-        encoded_kv: persistence.KeyValueItem = persistence.get_kv_item(
-            partition=CacheType.ITEM_IDENTIFIER_CODEC.cache_name,
-            key=id)
-        if encoded_kv is None:
-            raise CodecException(f"codec.decode id [{id}] not found, please browse from the root of the plugin")
-        # decode encoded value
-        return base64_decode(encoded_kv.value)
-    else:
-        # not using any database
-        return base64_decode(id)
+    # must be in dict, otherwise we get an exception
+    encoded_kv: persistence.KeyValueItem | None = persistence.get_kv_item(
+        partition=CacheType.ITEM_IDENTIFIER_CODEC.cache_name,
+        key=id)
+    if encoded_kv is None:
+        raise CodecException(f"codec.decode id [{id}] not found, please browse from the root of the plugin")
+    # decode encoded value
+    return base64_decode(encoded_kv.value)
 
 
 def base64_encode(v: str) -> str:

@@ -85,8 +85,8 @@ class AlbumMetadata(Metadata):
         return self.get_value(AlbumMetadataModel.ALBUM_COVER_ART)
 
     @property
-    def album_name(self) -> str | None:
-        return self.get_value(AlbumMetadataModel.ALBUM_NAME)
+    def album_name(self) -> str:
+        return self._get_mandatory_value(AlbumMetadataModel.ALBUM_NAME.column_name.value)
 
     @property
     def album_disc_count(self) -> int | None:

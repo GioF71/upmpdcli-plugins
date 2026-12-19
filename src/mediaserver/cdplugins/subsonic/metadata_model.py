@@ -202,6 +202,7 @@ class SongMetadataModel(Enum):
     SONG_MEDIA_TYPE = MetadataModelData(column_name=ColumnName.SONG_MEDIA_TYPE)
     SONG_MUSICBRAINZ_ID = MetadataModelData(column_name=ColumnName.SONG_MUSICBRAINZ_ID)
     SONG_PATH = MetadataModelData(column_name=ColumnName.SONG_PATH)
+    SONG_DIRECTORY = MetadataModelData(column_name=ColumnName.SONG_DIRECTORY)
     SONG_PLAY_COUNT = MetadataModelData(column_name=ColumnName.SONG_PLAY_COUNT)
     SONG_PLAYED = MetadataModelData(column_name=ColumnName.SONG_PLAYED)
     SONG_YEAR = MetadataModelData(column_name=ColumnName.SONG_YEAR)

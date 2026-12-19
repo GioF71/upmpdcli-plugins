@@ -26,17 +26,17 @@ class Artist:
         return self.__select_item.getId()
 
     def getName(self) -> str:
-        return self.__select_item.getByName("name")
+        return self.__select_item.getMandatoryByName("name")
 
-    def getAlbumCount(self) -> str:
-        return self.__select_item.getByName("albumCount")
+    def getAlbumCount(self) -> int | None:
+        return self.__select_item.getIntByName("albumCount")
 
-    def getArtistImageUrl(self) -> str:
+    def getArtistImageUrl(self) -> str | None:
         return self.__select_item.getByName("artistImageUrl")
 
     def getAlbumList(self) -> list:
         albumList: list = self.__select_item.getList(["album"])
-        return list(map(lambda x: Album(x), albumList))
+        return [Album(x) for x in albumList]
 
-    def getStarred(self) -> str:
+    def getStarred(self) -> str | None:
         return self.__select_item.getByName("starred")

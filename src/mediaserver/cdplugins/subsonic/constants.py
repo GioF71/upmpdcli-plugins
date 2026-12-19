@@ -13,12 +13,13 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+from collections.abc import Callable
 from enum import Enum, auto
 from typing import Any, NamedTuple
 
 
 class PluginConstant(Enum):
-    PLUGIN_RELEASE = "0.10.0"
+    PLUGIN_RELEASE = "0.10.1"
     PLUGIN_NAME = "subsonic"
 
 
@@ -49,7 +50,6 @@ class ItemKey(Enum):
     SORT_NAME = "sortName"
     SONG_COUNT = "songCount"
     CREATED = "created"
-    USER_RATING = "userRating"
     PLAY_COUNT = "playCount"
     GENRES = "genres"
     SONG_COMMENT = "comment"
@@ -94,6 +94,7 @@ class _ConfigParamData(NamedTuple):
     key: str
     default_value: Any
     description: str
+    deprecated: Callable[[Any], bool] | None = None
 
 
 class MiscConstant(Enum):
@@ -228,7 +229,8 @@ class ConfigParam(Enum):
     SERVER_SIDE_SCROBBLING = _ConfigParamData(
         "serversidescrobbling",
         default_value=False,
-        description="Scrobble to the subsonic server when trackuri is invoked")
+        description="Scrobble to the subsonic server when trackuri is invoked",
+        deprecated=lambda v: v is not None and str(v).strip().lower() in ("1", "true"))
 
     DUMP_ACTION_ON_MB_ALBUM_CACHE = _ConfigParamData(
         "dumpactiononmbalbumcache",
@@ -239,10 +241,6 @@ class ConfigParam(Enum):
         "setclasstoalbumfornavigablealbum",
         default_value=False,
         description="Force the navigable album to have the album class")
-    DUMP_ALBUM_SORTABLE_DATE = _ConfigParamData(
-        "dumpalbumsortabledate",
-        default_value=False,
-        description="Show what is used for sorting by date in logs")
     SHOW_ALBUM_PATHS_IN_LOG = _ConfigParamData(
         "showalbumpathsinlog",
         default_value=False,
@@ -285,10 +283,6 @@ class ConfigParam(Enum):
         "maxadditionalalbumartistsperpage",
         default_value=10,
         description="Max number of additional artists per page")
-    DUMP_STREAMING_PROPERTIES = _ConfigParamData(
-        "dumpstreamingproperties",
-        default_value=False,
-        description="Dump streaming properties to log")
     APPEND_CODECS_TO_ALBUM = _ConfigParamData(
         "appendcodecstoalbum",
         default_value=False,
@@ -382,10 +376,6 @@ class ConfigParam(Enum):
         "allowfavoritesforfrontpagetags",
         default_value=False,
         description="Allow to use favorites when searching images to apply to the initial view entries")
-    ALLOW_SHUFFLE_RANDOM_ALBUM_FOR_FRONT_PAGE_TAGS = _ConfigParamData(
-        "allowshufflerandomalbumsforfrontpagetags",
-        default_value=True,
-        description="Allow to shuffle random albums when selecting image for initial view entries")
 
     DEFEAT_COVER_ART_URL = _ConfigParamData(
         "defeatcoverarturl",
@@ -494,15 +484,6 @@ class ConfigParam(Enum):
         default_value=False,
         description=("Trace persistence operations"))
 
-    MINIMIZE_IDENTIFIER_LENGTH = _ConfigParamData(
-        key="minimizeidentifierlength",
-        default_value=True,
-        description=("Set value to true/1 in order to minimize the length of identifiers, "
-                     "this might solve issues with some Denon AVR, "
-                     "but will create lots of database entries. "
-                     "If disabled, the identifier strings might be a lot longer but "
-                     "no dedicated entries will be created on the database"))
-
     PURGE_IDENTIFIER_CACHE = _ConfigParamData(
         key="purgeidentifiercache",
         default_value=False,
@@ -586,6 +567,11 @@ class ConfigParam(Enum):
         default_value=True,
         description=("Add an entry which will display albums with the same title and version, if any"))
 
+    METADATA_USE_CONTRIBUTOR_SUBROLE = _ConfigParamData(
+        "metadatausecontributorsubrole",
+        default_value=False,
+        description=("Use subrole information for contributors in metadata"))
+
     ENABLE_ALBUM_PROPERTY_KEY_LABEL_INITIAL_F1 = _ConfigParamData(
         "enablealbumpropertykeylabelinitialf1",
         default_value=False,
@@ -613,17 +599,17 @@ class ConfigParam(Enum):
 
     PRELOAD_SEARCH_SIZE = _ConfigParamData(
         "preloadsearchsize",
-        default_value=25,
+        default_value=50,
         description=("Search count during preload, defaults to 100"))
 
     PRELOAD_LOG_EVERY_N_SEARCHES = _ConfigParamData(
         "preloadlogeverynsearches",
-        default_value=20,
+        default_value=10,
         description=("How often we want a feedback of what's loading"))
 
     PRELOAD_YIELD_MILLISEC = _ConfigParamData(
         "preloadyieldmillisec",
-        default_value=10,
+        default_value=5,
         description=("How much to wait in order to allow the main thread "
                      "and avoid those 'locked database' errors"))
 
@@ -668,6 +654,10 @@ class ConfigParam(Enum):
     @property
     def description(self) -> str:
         return self.value.description
+
+    @property
+    def deprecated(self) -> Callable[[Any], bool] | None:
+        return self.value.deprecated
 
 
 config_param_dict: dict[str, ConfigParam] = {param.key: param for param in ConfigParam}

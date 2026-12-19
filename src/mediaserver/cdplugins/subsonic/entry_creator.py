@@ -68,7 +68,8 @@ def genre_artist_to_entry(
         genre: str,
         artist_id: str,
         artist_name: str,
-        album_cover_art: str | None = None) -> dict[str, Any]:
+        album_cover_art: str | None = None,
+        artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] | None = None) -> dict[str, Any]:
     msgproc.log(f"genre_artist_to_entry genre:[{genre}] artist_id:[{artist_id}] artist_name:[{artist_name}]")
     identifier: ItemIdentifier = ItemIdentifier(
         ElementType.GENRE_ARTIST.element_name,
@@ -86,7 +87,8 @@ def genre_artist_to_entry(
             objid=objid,
             artist_id=artist_id,
             artist_entry_name=artist_name,
-            album_cover_art=album_cover_art)
+            album_cover_art=album_cover_art,
+            artist_display_data_dict=artist_display_data_dict)
     return entry
 
 
@@ -110,11 +112,6 @@ def album_to_navigable_entry(
         album_quality_badge = f"{album_quality_badge}@{album_avg_bitrate}kb/s)"
     # explicit?
     album_entry_name = subsonic_util.append_explicit_if_needed(album_entry_name, album)
-    album_date_for_sorting: str = subsonic_util.get_album_date_for_sorting(album)
-    if config.get_config_param_as_bool(constants.ConfigParam.DUMP_ALBUM_SORTABLE_DATE):
-        msgproc.log(f"Album [{album.getId()}] [{subsonic_util.get_album_name(album)}] "
-                    f"by [{subsonic_util.get_album_display_artist(album=album)}] "
-                    f"Sortable Date [{album_date_for_sorting}]")
     prepend_number: int = get_option(options=options, option_key=OptionKey.PREPEND_ENTRY_NUMBER_IN_ALBUM_TITLE)
     if prepend_number:
         album_entry_name = f"[{prepend_number:02}] {album_entry_name}"
@@ -142,7 +139,7 @@ def album_to_navigable_entry(
         album_quality_badge=album_quality_badge,
         album_entry_type=constants.AlbumEntryType.ALBUM_CONTAINER,
         is_search_result=False)
-    album_version: str | None = subsonic_util.get_album_version(album)
+    album_version: str | None = album.getVersion()
     album_entry_name = subsonic_util.append_album_version_to_album_title(
         current_album_name=album_entry_name,
         clean_album_name=subsonic_util.get_album_name(album),
@@ -167,7 +164,6 @@ def album_to_navigable_entry(
             else:
                 entry_title = f"{entry_title} [mb:{album_mbid}]"
     # anomalies
-
     entry: dict[str, Any] = upmplgutils.direntry(
         id=id,
         pid=objid,
@@ -254,7 +250,8 @@ def artist_to_entry(
         entry_name: str | None = None,
         cover_art: str | None = None,
         additional_identifier_properties: dict[ItemIdentifierKey, Any] | None = None,
-        options: dict[str, Any] | None = None) -> dict[str, Any]:
+        options: dict[str, Any] | None = None,
+        artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] | None = None) -> dict[str, Any]:
     verbose: bool = config.get_verbose_logging()
     # reload cover art if not set
     cover_art = cover_art if cover_art else subsonic_util.get_artist_cover_art(artist)
@@ -270,7 +267,8 @@ def artist_to_entry(
         artist_entry_name=select_artist_entry_name,
         artist_cover_art=cover_art,
         additional_identifier_properties=additional_identifier_properties,
-        options=options)
+        options=options,
+        artist_display_data_dict=artist_display_data_dict)
     subsonic_util.set_artist_metadata(artist=artist, target=artist_entry)
     return artist_entry
 
@@ -282,11 +280,16 @@ def artist_to_entry_raw(
         artist_cover_art: str | None = None,
         album_cover_art: str | None = None,
         additional_identifier_properties: dict[ItemIdentifierKey, Any] | None = None,
-        options: dict[str, Any] | None = None) -> dict[str, Any]:
+        options: dict[str, Any] | None = None,
+        artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] | None = None) -> dict[str, Any]:
     def msgproc_log(msg: str):
         msgproc.log(f"artist_to_entry_raw {msg}")
     verbose: bool = config.get_verbose_logging()
     skip_art: bool = get_option(options=options, option_key=OptionKey.SKIP_ART)
+    artist_display_data: subsonic_util.ArtistDisplayData | None = (
+        artist_display_data_dict.get(artist_id)
+        if artist_display_data_dict is not None
+        else None)
     if verbose:
         msgproc_log(f"artist_id [{artist_id}] [{artist_entry_name}] "
                     f"artist_cover_art [{artist_cover_art}] "
@@ -313,7 +316,10 @@ def artist_to_entry_raw(
         # first we try in the cache ...
         if verbose:
             msgproc_log(f"retrieving cover art for artist_id [{artist_id}] in metadata cache ...")
-        artist_metadata: persistence.ArtistMetadata | None = persistence.get_artist_metadata(artist_id=artist_id)
+        artist_metadata: persistence.ArtistMetadata | None = (
+            artist_display_data.artist_metadata
+            if artist_display_data is not None
+            else persistence.get_artist_metadata(artist_id=artist_id))
         if artist_metadata is not None and artist_metadata.artist_cover_art is not None:
             if verbose:
                 msgproc_log(f"artist_id [{artist_id}] "
@@ -345,7 +351,8 @@ def artist_to_entry_raw(
     upnp_util.set_class_artist(entry)
     subsonic_util.set_artist_metadata_by_artist_id(
         artist_id=artist_id,
-        target=entry)
+        target=entry,
+        artist_display_data=artist_display_data)
     return entry
 
 
@@ -459,6 +466,8 @@ def song_to_entry(
         song: Song,
         force_cover_art_save: bool = False,
         options: dict[str, Any] | None = None) -> dict:
+    def msgproc_log(msg: str):
+        msgproc.log(f"song_to_entry {msg}")
     verbose: bool = config.get_verbose_logging()
     entry = {}
     identifier: ItemIdentifier = ItemIdentifier(ElementType.SONG.element_name, song.getId())
@@ -490,7 +499,7 @@ def song_to_entry(
     if (song_album_artist and
             config.get_config_param_as_bool(constants.ConfigParam.ALLOW_SONG_DIDL_ALBUMARTIST)):
         if verbose:
-            msgproc.log(f"Setting didlfrag with [{song_album_artist}] ...")
+            msgproc_log(f"Setting didlfrag with [{song_album_artist}] ...")
         upnp_util.set_didlfrag(
             didlfrag=upnp_util.build_didlfrag(
                 key="upnp:artist",
@@ -507,7 +516,7 @@ def song_to_entry(
         entry["duration"] = str(duration)
     set_song_quality_flags(song=song, entry=entry)
     if verbose:
-        msgproc.log(f"song_to_entry song id [{song.getId()}] -> [{entry}]")
+        msgproc_log(f"song id [{song.getId()}] -> [{entry}]")
     subsonic_util.set_song_metadata(
         song=song,
         target=entry)
@@ -543,7 +552,7 @@ def album_to_entry(
     album_metadata = cache_actions.on_album(album=album, album_metadata=album_metadata)
     is_search_result: bool = get_option(options=options, option_key=OptionKey.SEARCH_RESULT)
     title: str = subsonic_util.get_album_name(album)
-    album_version: str | None = subsonic_util.get_album_version(album)
+    album_version: str | None = album.getVersion()
     album_quality_badge: str | None = album_metadata.quality_badge if album_metadata else None
     any_lossy: bool = album_metadata.get_value(AlbumMetadataModel.ALBUM_LOSSLESS_STATUS) in [
             audio_codec.LosslessStatus.LOSSY.value,

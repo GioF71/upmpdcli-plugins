@@ -1,4 +1,4 @@
-# Copyright (C) 2025 Giovanni Fulco
+# Copyright (C) 2025,2026 Giovanni Fulco
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -48,6 +48,7 @@ class UpMpdMeta(Enum):
     ARTIST_MEDIA_TYPE = "artistmediatype"
     ARTIST_ROLE = "artistrole"
     ALBUM_PATH = "albumpath"
+    TRACK_ID = "trackid"
     TRACK_DURATION = "trackduration"
     TRACK_NUMBER = "tracknumber"
     TRACK_YEAR = "trackyear"
@@ -68,6 +69,19 @@ class UpMpdMeta(Enum):
     TRACK_GAIN = "trackgain"
     TRACK_COMMENT = "trackcomment"
     TRACK_EXPLICIT_STATUS = "trackexplicitstatus"
+    TRACK_MUSICBRAINZ_ID = "trackmusicbrainzid"
+    TRACK_DISC_TITLE = "trackdisctitle"
+    TRACK_ARTIST = "trackartist"
+    TRACK_ALBUM_ARTIST = "trackalbumartist"
+    TRACK_COMPOSER = "trackcomposer"
+    TRACK_PERFORMER = "trackperformer"
+    TRACK_PRODUCER = "trackproducer"
+    TRACK_LYRICIST = "tracklyricist"
+    TRACK_ARRANGER = "trackarranger"
+    TRACK_CONDUCTOR = "trackconductor"
+    TRACK_MIXER = "trackmixer"
+    TRACK_REMIXER = "trackremixer"
+    TRACK_PATH = "trackpath"
 
 
 def get_duration_display_from_sec(duration_sec: int | None) -> str:

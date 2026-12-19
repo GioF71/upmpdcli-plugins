@@ -10,10 +10,10 @@ class Genre:
         return self.__item
 
     def getName(self) -> str:
-        return self.__item.getByName("value")
+        return self.__item.getMandatoryByName("value")
 
-    def getAlbumCount(self) -> str:
-        return self.__item.getByName("albumCount")
+    def getAlbumCount(self) -> int | None:
+        return self.__item.getIntByName("albumCount")
 
-    def getSongCount(self) -> str:
-        return self.__item.getByName("songCount")
+    def getSongCount(self) -> int | None:
+        return self.__item.getIntByName("songCount")

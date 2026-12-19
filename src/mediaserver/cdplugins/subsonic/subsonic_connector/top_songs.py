@@ -10,6 +10,4 @@ class TopSongs:
     def getItem(self): return self.__item
 
     def getSongs(self) -> list[Song]:
-        return list(map(
-            lambda x: Song(x),
-            self.__item.getList(["topSongs", "song"])))
+        return [Song(x) for x in self.__item.getList(["topSongs", "song"])]

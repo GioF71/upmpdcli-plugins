@@ -1,5 +1,33 @@
 # Subsonic Plugin Release Notes
 
+## Release 0.10.1
+
+- Drop MINIMIZE_IDENTIFIER_LENGTH and stick with default behavior
+- More coverage for the "Featured" information
+- Actually retrieve genres for artist roles other than album artist and artist
+- Artist lists: load artist metadata and genres in batch instead of one query per artist
+- Metadata: add contributors, track id and album id to songs, optionally using subrole (`metadatausecontributorsubrole`)
+- Song Contributors: avoid duplications (responses can expose duplication, on LMS at least)
+- Metadata: add musicbrainz id to tracks (visible in upplay)
+- Metadata: avoid to duplicate album title in song metadata
+- Metadata: truncate album path more precisely
+- Metadata: reduce multiple album paths to their common path, when one exists
+- Metadata: reload artist metadata on navigable album, when mb id is set, artist id is set but we don't have artist mb id (yet)
+- Metadata: add song_directory to song_metadata_v1 table
+- Metadata: add disc title to song
+- Mapping: the `value` of a `match` entry accepts a list of strings; the entry matches when any of them matches (logical OR, like multiple `what` and `match_mode` values)
+- Mapping: support `album_path` as a `what` property for groupings (each album path is evaluated independently)
+- Mapping: trim `match` values also when `case_sensitive` is true
+- Mapping: accept non-string scalars in `what` and `value` lists consistently, and ignore malformed entries instead of failing
+- Docs: update the labels and groupings mapping documentation
+- Security: replaced two static images that actually were html
+- Security: validated item_id in __build_cover_art_url (avoid path traversal and arbitrary file write/delete)
+- Initial items of the plugin now load much faster using the internal database instead of querying the server for random albums
+- Drop now unused ALLOW_SHUFFLE_RANDOM_ALBUM_FOR_FRONT_PAGE_TAGS
+- Server side scrobbling is deprecated as with BubbleUPnP it might generate unwanted scrobbles
+- Dropped DUMP_ALBUM_SORTABLE_DATE
+- General code cleanup, fixes and optimizations
+
 ## Release 0.10.0
 
 ### Important notes

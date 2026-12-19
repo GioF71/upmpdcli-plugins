@@ -22,25 +22,23 @@ class ArtistInfo:
     def getItem(self):
         return self.__select_item
 
-    def getBiography(self) -> str:
+    def getBiography(self) -> str | None:
         return self.__select_item.getByName("biography")
 
-    def getMusicBrainzId(self) -> str:
+    def getMusicBrainzId(self) -> str | None:
         return self.__select_item.getByName("musicBrainzId")
 
-    def getLastFmUrl(self) -> str:
+    def getLastFmUrl(self) -> str | None:
         return self.__select_item.getByName("lastFmUrl")
 
-    def getSmallImageUrl(self) -> str:
+    def getSmallImageUrl(self) -> str | None:
         return self.__select_item.getByName("smallImageUrl")
 
-    def getMediumImageUrl(self) -> str:
+    def getMediumImageUrl(self) -> str | None:
         return self.__select_item.getByName("mediumImageUrl")
 
-    def getLargeImageUrl(self) -> str:
+    def getLargeImageUrl(self) -> str | None:
         return self.__select_item.getByName("largeImageUrl")
 
     def getSimilarArtists(self) -> list[SimilarArtist]:
-        return list(map(
-            lambda x: SimilarArtist(x),
-            self.__select_item.getList(["similarArtist"])))
+        return [SimilarArtist(x) for x in self.__select_item.getList(["similarArtist"])]

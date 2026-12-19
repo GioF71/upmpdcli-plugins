@@ -32,13 +32,13 @@ Section: sound
 Description: UPnP Media Renderer front-end to MPD, the Music Player Daemon
  upmpdcli primarily acts as an UPnP Media Renderer on the front-end so that
  you can control it with any UPnP controller like, e.g. BubbleUPnP on an
- Android tablet. It uses an MPD instance to actually play the tracks. 
+ Android tablet. It uses an MPD instance to actually play the tracks.
  A typical configuration might have for example, MPD running on a Raspberry
  PI, with upmpdcli on the same host or any other Linux PC on the network.
  The program also has a Media Server function, which can be configured by
  various plugins to act as a Proxy for external services (streaming or radios)
  or to serve local audio files.
- 
+
 Package: upmpdcli-config
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
@@ -103,8 +103,8 @@ Section: sound
 Depends: upmpdcli, python3, ${misc:Depends}
 Description: upmpdcli Subsonic plugin
  upmpdcli-subsonic allows upmpdcli to proxy access to a Subsonic or
- Navidrome server. It needs the installation of the subsonic-connector
- (version 0.3.12) Python module (not packaged
+ Navidrome server. It needs the installation of the pysonic
+ (version 1.2.0) Python module (not packaged
  by Debian, use PyPI).
 
 Package: upmpdcli-tidal
@@ -112,7 +112,7 @@ Architecture: all
 Section: sound
 Depends: upmpdcli, python3, python3-requests, ${misc:Depends}
 Description: upmpdcli Tidal plugin. You will need to install the tidalapi
- Python3 module with pip3, it is not packaged at the moment. 
+ Python3 module with pip3, it is not packaged at the moment.
 
 Package: upmpdcli-radios
 Architecture: all

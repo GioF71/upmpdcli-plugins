@@ -19,3 +19,4 @@ from typing import NamedTuple
 class DiscTitle(NamedTuple):
     disc_num: int
     title: str
+    has_title: bool

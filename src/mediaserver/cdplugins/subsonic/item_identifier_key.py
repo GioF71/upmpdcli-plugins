@@ -18,9 +18,6 @@ from enum import Enum, auto
 
 import idgenerator
 
-import config
-import constants
-
 
 class ItemIdentifierKeyException(Exception):
     """Raised when a ItemIdentifierKey error occurs."""
@@ -62,14 +59,7 @@ class ItemIdentifierKey(Enum):
 
     @property
     def identifier_name(self) -> str:
-        # if MINIMIZE_IDENTIFIER_LENGTH is True
-        # we return the name of the enum because it will be encoded anyway
-        # otherwise return the short __identifier_name which is a
-        # base encoded string of the auto() value
-        if config.get_config_param_as_bool(constants.ConfigParam.MINIMIZE_IDENTIFIER_LENGTH):
-            return self.name
-        else:
-            return self.__identifier_name
+        return self.name
 
 
 # duplicate check

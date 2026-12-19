@@ -17,6 +17,7 @@ import datetime
 from enum import Enum
 from typing import Protocol
 
+import datetime_util
 import sqlhelper
 
 
@@ -48,14 +49,6 @@ class KeyValueCacheColumnName(Enum):
     ITEM_PARTITION = "partition"
 
 
-def _get_table_by_version(version: Version) -> KeyValueTableName:
-    current: KeyValueTableName
-    for current in KeyValueTableName:
-        if current.version == version:
-            return current
-    return KeyValueCachingException(f"No result for version [{version}]")
-
-
 def build_create_v1_sql() -> str:
     return f"""
         CREATE TABLE {KeyValueTableName.TABLE_NAME_V1.table_name}(
@@ -84,7 +77,7 @@ class KeyValueItem:
         self.__value: str = value
         self.__created_timestamp: datetime.datetime = (created_timestamp
                                                        if created_timestamp
-                                                       else datetime.datetime.now(tz=datetime.timezone.utc))
+                                                       else datetime.datetime.now(tz=datetime_util.get_default_timezone()))
         self.__updated_timestamp: datetime.datetime = (updated_timestamp
                                                        if updated_timestamp
                                                        else self.created_timestamp)
@@ -111,7 +104,7 @@ class KeyValueItem:
 
     def update(self, value: str):
         self.__value = value
-        self.__updated_timestamp = datetime.datetime.now(tz=datetime.timezone.utc)
+        self.__updated_timestamp = datetime.datetime.now(tz=datetime_util.get_default_timezone())
 
 
 def insert_kv_item_v1(
@@ -167,7 +160,7 @@ def update_kv_item_v1(
 def load_kv_item_v1(
         sql_selector: sqlhelper.SqlSelector,
         partition: str,
-        key: str) -> KeyValueItem:
+        key: str) -> KeyValueItem | None:
     t = (partition, key)
     q: str = sqlhelper.create_simple_select_sql(
         table_name=KeyValueTableName.TABLE_NAME_V1.table_name,
@@ -212,7 +205,7 @@ class KvItemLoader(Protocol):
     def __call__(
             self,
             partition: str,
-            key: str) -> KeyValueItem:
+            key: str) -> KeyValueItem | None:
         ...
 
 
@@ -239,8 +232,8 @@ class KvItemCreator(Protocol):
 def get_key_value_item(
         partition: str,
         key: str,
-        kv_loader: KvItemLoader) -> KeyValueItem:
-    kv_item: KeyValueItem = kv_loader(partition=partition, key=key)
+        kv_loader: KvItemLoader) -> KeyValueItem | None:
+    kv_item: KeyValueItem | None = kv_loader(partition=partition, key=key)
     return kv_item
 
 
@@ -250,13 +243,13 @@ def put_key_value_item(
         updater: KvItemUpdater,
         loader: KvItemLoader,
         do_commit: bool = True):
-    existing: KeyValueItem = get_key_value_item(
+    existing: KeyValueItem | None = get_key_value_item(
         partition=key_value_item.partition,
         key=key_value_item.key,
         kv_loader=loader)
-    if existing:
+    if existing is not None:
         # update persistent data
-        now: datetime.datetime = datetime.datetime.now(tz=datetime.timezone.utc)
+        now: datetime.datetime = datetime.datetime.now(tz=datetime_util.get_default_timezone())
         updater(
             partition=key_value_item.partition,
             key=key_value_item.key,
@@ -269,5 +262,5 @@ def put_key_value_item(
         # insert
         creator(
             key_value_item=key_value_item,
-            creation_timestamp=datetime.datetime.now(tz=datetime.timezone.utc),
+            creation_timestamp=datetime.datetime.now(tz=datetime_util.get_default_timezone()),
             do_commit=do_commit)

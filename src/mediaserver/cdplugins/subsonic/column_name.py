@@ -88,6 +88,7 @@ class ColumnName(Enum):
     SONG_IS_DIR = "song_is_dir"
     SONG_MEDIA_TYPE = "song_media_type"
     SONG_MUSICBRAINZ_ID = "song_musicbrainz_id"
+    SONG_DIRECTORY = "song_directory"
     SONG_PATH = "song_path"
     SONG_PLAY_COUNT = "song_play_count"
     SONG_PLAYED = "song_played"

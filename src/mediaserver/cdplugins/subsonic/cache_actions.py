@@ -26,7 +26,8 @@ import subsonic_util
 from album_metadata import AlbumMetadata
 from album_property_key import AlbumPropertyKey
 from artist_from_album import ArtistFromAlbum
-from metadata_model import SongMetadataModel
+from artist_metadata import ArtistMetadata
+from metadata_model import AlbumMetadataModel, SongMetadataModel
 from msgproc_provider import msgproc
 from song_data_structures import SongArtist, SongArtistType, SongContributor
 from subsonic_connector.album import Album
@@ -51,7 +52,7 @@ def on_album(
     connection: sqlite3.Connection = persistence.get_working_connection()
     md: AlbumMetadata | None = None
     try:
-        md = __on_album(album=album, album_metadata=album_metadata, connection=connection)
+        md = _on_album(album=album, album_metadata=album_metadata, connection=connection)
     except Exception as ex:  # noqa: BLE001
         msgproc_log(f"failed due to [{type(ex)}] [{ex}]")
     connection.close()
@@ -61,12 +62,12 @@ def on_album(
     return md
 
 
-def __on_album(
+def _on_album(
         album: Album,
         album_metadata: AlbumMetadata | None = None,
         connection: sqlite3.Connection | None = None) -> AlbumMetadata | None:
     def msgproc_log(msg: str):
-        msgproc.log(f"__on_album {msg}")
+        msgproc.log(f"_on_album {msg}")
     if not album or not album.getId():
         # nothing to do
         return None
@@ -74,6 +75,22 @@ def __on_album(
     the_connection: sqlite3.Connection = persistence.get_working_connection(connection)
     # reload album metadata if not provided
     album_metadata = persistence.get_album_metadata(album_id=album.getId()) if album_metadata is None else album_metadata
+    # artist mb id missing when album artist id is set?
+    if (album_metadata is not None and album_metadata.album_artist_musicbrainz_id is None
+        and (album_metadata.album_musicbrainz_id is not None and album_metadata.album_artist_id is not None)):
+        # we need to fetch the artist metadata to get the musicbrainz id
+        msgproc_log(f"we need to fetch artist metadata for artist_id [{album_metadata.album_artist_id}] "
+                    "because album_artist_musicbrainz_id is missing "
+                    "this will yield no result is artist does not have a musicbrainz id")
+        artist_metadata: ArtistMetadata | None = persistence.get_artist_metadata(artist_id=album_metadata.album_artist_id)
+        msgproc_log(f"Artist metadata found for artist id [{album_metadata.album_artist_id}] -> "
+                    f"[{artist_metadata is not None}] "
+                    f"[{artist_metadata.artist_musicbrainz_id if artist_metadata is not None else ''}]")
+        if artist_metadata is not None:
+            # got it! we have artist musicbrainz id, let's update album metadata
+            album_metadata.set_value(
+                album_metadata_model=AlbumMetadataModel.ALBUM_ARTIST_MB_ID,
+                value=artist_metadata.artist_musicbrainz_id)
     song_list: list[Song] = album.getSongs()
     song_count: int = len(song_list) if song_list else 0
     if verbose:
@@ -91,7 +108,7 @@ def __on_album(
         album_metadata=metadata_converter.build_album_metadata(
             album=album,
             current_metadata=album_metadata),
-        context="__on_album",
+        context="_on_album",
         connection=the_connection,
         do_commit=False)
     # update album_metadata with saved

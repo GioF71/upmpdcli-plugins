@@ -204,7 +204,7 @@ class Connector:
         return self.getCoverByArtist(artist_response.getObj())
 
     def getCoverByArtist(self, artist: Artist) -> ArtistCover:
-        artist_image_url: str = artist.getArtistImageUrl()
+        artist_image_url: str | None = artist.getArtistImageUrl()
         album_list: list[Album] = artist.getAlbumList()
         selected_album: Album
         for selected_album in album_list:

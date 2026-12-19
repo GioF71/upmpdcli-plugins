@@ -27,8 +27,8 @@ Another similar entry does the thing for the `Remix` grouping.
 
 A `match` entry is a dictionary with the following elements.
 
-- `what`: a list of album properties to check, each one evaluated independently. Supported values are `album_name` (the album title), `album_version`, `album_label` and `album_comment`.
-- `value`: the string to look for in the selected property.
+- `what`: a list of album properties to check, each one evaluated independently. Supported values are `album_name` (the album title), `album_version`, `album_label` (the album's record labels, each one evaluated independently), `album_comment` and `album_path` (the album's directories, each one evaluated independently). `album_comment` and `album_path` require the album metadata to be available.
+- `value`: the string to look for in the selected property. It can also be a list of strings, in which case the entry matches as soon as any of the listed values matches.
 - `match_mode`: a list of matchers to apply. The entry matches as soon as any of the listed matchers succeeds. Supported matchers:
   - `startswith`: the property starts with `value`.
   - `startswith_notequal`: the property starts with `value`, but is not exactly equal to it.
@@ -39,7 +39,8 @@ A `match` entry is a dictionary with the following elements.
   - `contains_as_wordset`: `value` appears in the property as a whole phrase, i.e. bounded by word separators.
 - `case_sensitive`: when `false` (the default), all comparisons are case insensitive.
 
-Multiple `what` values and multiple `match_mode` matchers inside one entry, as well as multiple `match` entries, are combined with a logical OR: the action is applied when any of them matches.
+Multiple `what` values, multiple `value` strings inside one entry and multiple `match_mode` matchers inside one entry, as well as multiple `match` entries, are combined with a logical OR: the action is applied when any combination of them matches.
+Because the combination is an OR, a `match` entry cannot express that two different values must both match: use two separate `match` entries for that.
 
 Entries are processed in this order: `album_by_mbid` mappings first (this requires the album to have a musicbrainz id), then the `match` entries under `set`, then those under `unset`. The resulting list of groupings is deduplicated.
 
@@ -47,7 +48,6 @@ Entries are processed in this order: `album_by_mbid` mappings first (this requir
 
 When the same rule should apply to more than one grouping, use a list of strings for the entry's `value`.
 All actions of the entry (`unconditionally`, `album_by_mbid` and `match`) then operate on every value in the list.
-The `value` of a `match` entry is always a single string; the list form is only supported for the entry's top-level `value`.
 For example, this entry removes `Pop` and `Rock` from every album:
 
 ```json
@@ -58,6 +58,32 @@ For example, this entry removes `Pop` and `Rock` from every album:
     ],
     "unset": {
         "unconditionally": true
+    }
+}
+```
+
+The `value` of a `match` entry accepts a list of strings too, but with a different meaning: the entry matches when **any** of the listed values matches, and the action is then applied to the whole entry's `value` list.
+For example, this entry sets the `Remaster` grouping when the album title contains either `Remastered` or `Remaster`:
+
+```json
+"Remaster": {
+    "value": "Remaster",
+    "set": {
+        "match": [
+            {
+                "what": [
+                    "album_name"
+                ],
+                "value": [
+                    "Remastered",
+                    "Remaster"
+                ],
+                "match_mode": [
+                    "contains"
+                ],
+                "case_sensitive": false
+            }
+        ]
     }
 }
 ```
@@ -242,4 +268,5 @@ The following is just an example.
             ]
         }
     }
-}```
+}
+```

@@ -43,6 +43,9 @@ class Album:
         name: str | None = self.__select_item.getByName("name")
         return name if name else ""
 
+    def getVersion(self) -> str | None:
+        return self.__select_item.getByName("version")
+
     def getGenre(self) -> str | None:
         genre_list: list[str] = self.__get_genres()
         return genre_list[0] if genre_list and len(genre_list) > 0 else None
@@ -104,6 +107,9 @@ class Album:
 
     def getStarred(self) -> str | None:
         return self.__select_item.getByName("starred")
+
+    def getUserRating(self) -> int | None:
+        return self.__select_item.getIntByName("userRating")
 
     def getSongs(self) -> list[Song]:
         return [Song(x) for x in self.__select_item.getList(["song"])]

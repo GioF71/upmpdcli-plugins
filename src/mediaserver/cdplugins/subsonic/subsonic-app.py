@@ -27,6 +27,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
+import datetime_util
 import upmpdmeta
 import upmplgutils
 
@@ -37,7 +38,6 @@ import codec
 import config
 import connector_provider
 import constants
-import datetime_util
 import entry_creator
 import identifier_util
 import metadata_converter
@@ -72,6 +72,7 @@ from album_util import (
 from artist_metadata import ArtistMetadata
 from artist_role import get_artist_role_display_value
 from common_data_structures import ArtistIdNameCoverArt
+from disc_title import DiscTitle
 from element_type import ElementType, get_element_type_by_name
 from item_identifier import ItemIdentifier
 from item_identifier_key import ItemIdentifierKey
@@ -351,8 +352,10 @@ def _returnentries(entries, no_cache: bool = False):
 
 def _station_to_entry(
         objid,
-        station: InternetRadioStation) -> dict[str, Any]:
-    stream_url: str = station.getStreamUrl()
+        station: InternetRadioStation) -> dict[str, Any] | None:
+    stream_url: str | None = station.getStreamUrl()
+    if stream_url is None or len(stream_url) == 0:
+        return None
     identifier: ItemIdentifier = ItemIdentifier(
         ElementType.INTERNET_RADIO.element_name,
         station.getId())
@@ -412,8 +415,8 @@ def present_album_version(
         album_version_path: str | None,
         entries: list[dict[str, Any]],
         album_and_tracks: subsonic_util.GetAlbumTracksResult | None = None) -> list[dict[str, Any]]:
-    # album_tracks: AlbumTracks
-    # album, album_tracks = album_and_tracks if album_and_tracks else get_album_tracks(album_id)
+    def msgproc_log(msg: str):
+        msgproc.log(f"present_album_version {msg}")
     get_album_tracks_result: subsonic_util.GetAlbumTracksResult = album_and_tracks if album_and_tracks else subsonic_util.get_album_tracks(album_id)
     album: Album | None = get_album_tracks_result.album
     album_tracks: AlbumTracks | None = get_album_tracks_result.tracks
@@ -508,7 +511,7 @@ def present_album_version(
         curr_album_path: str
         cnt: int = 1
         for curr_album_path in album_path_set:
-            msgproc.log(f"present_album_version album_paths for [{album_id}] album_mbid [{album_mbid}]"
+            msgproc_log(f"album_paths for [{album_id}] album_mbid [{album_mbid}]"
                         f"-> [{curr_album_path}] [{cnt}/{len(album_path_set)}]")
             cnt += 1
     return entries
@@ -594,6 +597,7 @@ def _load_albums_by_type(
                 offset=offset + len(entries))
             next_cover_art: str | None = subsonic_util.build_cover_art_url(item_id=for_next.getCoverArt())
             upnp_util.set_album_art_from_uri(next_cover_art, next_page)
+            subsonic_util.set_featured(obj=for_next, target=next_page)
             entries.append(next_page)
         except Exception as add_next_exc:  # noqa: BLE001
             msgproc.log(f"_load_albums_by_type [{tag_type.query_type}] "
@@ -673,7 +677,6 @@ def __load_artists_by_initial(
         element_type: ElementType,
         options: dict[str, Any] | None = None) -> list:
     offset: int = option_util.get_option(options=options, option_key=OptionKey.OFFSET)
-    counter: int = 0
     artists_response: Response[Artists] = request_cache.get_artists()
     if not artists_response.isOk():
         return entries
@@ -686,19 +689,19 @@ def __load_artists_by_initial(
         if current_artists_initial.getName() == artist_initial:
             if not found_initial:
                 found_initial = True
+            current_artist_list: list[ArtistListItem] = current_artists_initial.getArtistListItems()
+            page_size: int = config.get_items_per_page()
+            to_display: list[ArtistListItem] = current_artist_list[offset:offset + page_size]
+            broke_out = len(current_artist_list) > offset + page_size
+            artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] = (
+                subsonic_util.load_artist_display_data(
+                    artist_id_list=[x.getId() for x in to_display]))
             current_artist: ArtistListItem
-            for current_artist in current_artists_initial.getArtistListItems():
+            for current_artist in to_display:
                 entry: dict[str, Any] = entry_creator.artist_to_entry(
                     objid=objid,
-                    artist=current_artist)
-                # if artist has art, set that art for artists by initial tile
-                if counter < offset:
-                    counter += 1
-                    continue
-                if counter >= offset + config.get_items_per_page():
-                    broke_out = True
-                    break
-                counter += 1
+                    artist=current_artist,
+                    artist_display_data_dict=artist_display_data_dict)
                 entries.append(entry)
         else:
             if found_initial:
@@ -757,12 +760,16 @@ def __load_artists(
     to_display: list[Artist] = all_artist[0:min(len(all_artist), config.get_items_per_page())]
     msgproc.log(f"Displaying [{config.get_items_per_page()}] artists, "
                 f"next available [{last_artist is not None}]...")
+    artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] = (
+        subsonic_util.load_artist_display_data(
+            artist_id_list=[x.getId() for x in to_display]))
     current_artist: Artist
     for current_artist in to_display:
         entries.append(entry_creator.artist_to_entry(
             objid=objid,
             artist=current_artist,
-            options=options))
+            options=options,
+            artist_display_data_dict=artist_display_data_dict))
     # show next?
     if last_artist:
         next_entry: dict[str, Any] = _create_tag_next_entry(
@@ -798,10 +805,11 @@ def _create_list_of_internet_radio(objid, entries: list) -> list:
     stations: InternetRadioStations = response.getObj()
     station: InternetRadioStation
     for station in stations.getStations():
-        entry: dict[str, Any] = _station_to_entry(
+        entry: dict[str, Any] | None = _station_to_entry(
             objid,
             station)
-        entries.append(entry)
+        if entry is not None:
+            entries.append(entry)
     return entries
 
 
@@ -1013,16 +1021,18 @@ def handler_tag_favourite_songs(objid, item_identifier: ItemIdentifier, entries:
 
 
 def handler_element_favorite_songs_as_containers(objid, item_identifier: ItemIdentifier, entries: list) -> list:
+    def msgproc_log(msg: str):
+        msgproc.log(f"handler_element_favorite_songs_as_containers {msg}")
     offset: int = int(item_identifier.get(ItemIdentifierKey.OFFSET, 0))
-    msgproc.log(f"handler_element_favorite_songs_as_containers offset [{offset}]")
+    msgproc_log(f"offset [{offset}]")
     res: Response[Starred]
     try:
         res = request_cache.get_starred()
         if not res or not res.isOk():
-            msgproc.log("Cannot load starred")
+            msgproc_log("Cannot load starred")
             return entries
     except Exception as ex:  # noqa: BLE001
-        msgproc.log(f"Cannot load starred songs [{type(ex)}] [{ex}]")
+        msgproc_log(f"Cannot load starred songs [{type(ex)}] [{ex}]")
         return entries
     # apply offset
     favorite_song_list: list[Song] = res.getObj().getSongs()
@@ -1030,20 +1040,20 @@ def handler_element_favorite_songs_as_containers(objid, item_identifier: ItemIde
         return entries
     # reduce favorite_song_list using offset
     favorite_song_list_at_offset: list[Song] = favorite_song_list[offset:]
-    msgproc.log(f"handler_element_favorite_songs_container [{len(favorite_song_list)}] available from offet [{offset}]")
+    msgproc_log(f"[{len(favorite_song_list)}] available from offet [{offset}]")
     max_fav_songs_per_page: int = config.get_config_param_as_int(constants.ConfigParam.MAX_FAVORITE_SONGS_PER_PAGE)
     max_fav_song_containers_per_page: int = config.get_config_param_as_int(constants.ConfigParam.MAX_FAVORITE_CONTAINERS_PER_PAGE)
     container_count: int = (int(len(favorite_song_list_at_offset) / max_fav_songs_per_page) +
                             (1 if (len(favorite_song_list_at_offset) % max_fav_songs_per_page > 0) else 0))
-    msgproc.log(f"handler_element_favorite_songs_as_containers [{container_count}] to show "
+    msgproc_log(f"[{container_count}] to show "
                 f"before checking against max [{max_fav_song_containers_per_page}]")
     container_count = min(container_count, max_fav_song_containers_per_page)
     max_songs_in_displayed_containers: int = container_count * max_fav_song_containers_per_page
-    msgproc.log(f"handler_element_favorite_songs_as_containers [{container_count}] to show")
+    msgproc_log(f"[{container_count}] to show")
     # ok, let's show them!
     for i in range(container_count):
         item_offset: int = offset + (i * max_fav_songs_per_page)
-        msgproc.log(f"handler_element_favorite_songs_as_containers showing container [{i + 1}] -> "
+        msgproc_log(f"showing container [{i + 1}] -> "
                     f"offset [{item_offset}]")
         identifier: ItemIdentifier = ItemIdentifier(
             ElementType.FAVORITE_SONGS_CONTAINER.element_name,
@@ -1064,7 +1074,7 @@ def handler_element_favorite_songs_as_containers(objid, item_identifier: ItemIde
         entries.append(entry)
     # next?
     if len(favorite_song_list_at_offset) > max_songs_in_displayed_containers:
-        msgproc.log("handler_element_favorite_songs_as_containers adding next ...")
+        msgproc_log("adding next ...")
         next_identifier: ItemIdentifier = ItemIdentifier(
             ElementType.FAVORITE_SONGS_AS_CONTAINERS.element_name,
             ElementType.FAVORITE_SONGS_AS_CONTAINERS.element_name)
@@ -2262,6 +2272,9 @@ def handler_element_genre_artists(objid, item_identifier: ItemIdentifier, entrie
     # present the list of artists
     item_count: int = 0
     current: ArtistIdNameCoverArt
+    artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] = (
+        subsonic_util.load_artist_display_data(
+            artist_id_list=[x.artist_id for x in to_display]))
     for current in to_display:
         # load artist if it has an id
         if current.artist_id:
@@ -2270,7 +2283,8 @@ def handler_element_genre_artists(objid, item_identifier: ItemIdentifier, entrie
                 genre=genre,
                 artist_id=current.artist_id,
                 artist_name=current.artist_name if current.artist_name else "",
-                album_cover_art=current.cover_art)
+                album_cover_art=current.cover_art,
+                artist_display_data_dict=artist_display_data_dict)
             entries.append(artist_entry)
             # was cover art set?
             entry_art_uri: str | None = upnp_util.get_album_art_uri(entry=artist_entry)
@@ -2458,12 +2472,16 @@ def handle_tag_all_artists_unsorted_by_role(
                 f"to offset [{offset}] "
                 f"next available [{next_artist is not None}]")
     current: Artist
+    artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] = (
+        subsonic_util.load_artist_display_data(
+            artist_id_list=[x.getId() for x in to_display]))
     for current in to_display:
         if verbose:
             msgproc.log(f"handle_tag_all_artists_unsorted_by_role showing [{current.getName()}] ...")
         entries.append(entry_creator.artist_to_entry(
             objid=objid,
-            artist=current))
+            artist=current,
+            artist_display_data_dict=artist_display_data_dict))
     if next_artist:
         if verbose:
             msgproc.log("handle_tag_all_artists_unsorted_by_role creating entry for "
@@ -2781,15 +2799,17 @@ def handler_artist_appearances(objid, item_identifier: ItemIdentifier, entries: 
 
 
 def handler_element_artist_role(objid, item_identifier: ItemIdentifier, entries: list) -> list:
+    def msgproc_log(msg: str):
+        msgproc.log(f"handler_element_artist_role {msg}")
     verbose: bool = config.get_verbose_logging()
     artist_role: str = item_identifier.get(ItemIdentifierKey.THING_VALUE)
     roles_initials: list[persistence.ArtistRoleInitialEntry] = persistence.get_artist_role_initials(artist_role=artist_role)
     role_initial_entry: persistence.ArtistRoleInitialEntry
     for role_initial_entry in roles_initials if roles_initials else []:
         if verbose:
-            msgproc.log(f"handler_element_artist_role for [{artist_role}] "
+            msgproc_log(f"for [{artist_role}] "
                         f"should add [{role_initial_entry.artist_initial}] "
-                        f"artist [{role_initial_entry.random_artist_id}] [{role_initial_entry.random_artist_name}] "
+                        f"artist [{role_initial_entry.random_artist_id}] [{role_initial_entry.random_artist_sort_name}] "
                         f"cover_art [{role_initial_entry.random_artist_cover_art}]")
         identifier: ItemIdentifier = ItemIdentifier(
             ElementType.ARTIST_ROLE_INITIAL.element_name,
@@ -2799,12 +2819,19 @@ def handler_element_artist_role(objid, item_identifier: ItemIdentifier, entries:
             objid=objid,
             id=identifier_util.create_id_from_identifier(identifier))
         entry: dict[str, Any] = upmplgutils.direntry(id=id, pid=objid, title=role_initial_entry.artist_initial)
+        if role_initial_entry.random_artist_sort_name:
+            # set as featured
+            subsonic_util.set_featured_artist(
+                artist_name=role_initial_entry.random_artist_sort_name,
+                target=entry)
         artist_cover_art: str | None = role_initial_entry.random_artist_cover_art
         if not artist_cover_art:
+            msgproc_log(f"no cover art for artist [{role_initial_entry.random_artist_id}] [{role_initial_entry.random_artist_sort_name}], "
+                        "falling back to another strategy ...")
             if verbose:
-                msgproc.log(f"handler_element_artist_role querying db for a cover art "
+                msgproc_log(f"querying db for a cover art "
                             f"for role [{artist_role}] using random "
-                            f"artist [{role_initial_entry.random_artist_id}] [{role_initial_entry.random_artist_name}]")
+                            f"artist [{role_initial_entry.random_artist_id}] [{role_initial_entry.random_artist_sort_name}]")
             artist_cover_art = art_retriever.get_album_cover_art_by_artist_id(
                 artist_id=role_initial_entry.random_artist_id,
                 skip_artist_metadata_cache=True)
@@ -2817,12 +2844,14 @@ def handler_element_artist_role(objid, item_identifier: ItemIdentifier, entries:
 
 
 def handler_element_artist_role_initial(objid, item_identifier: ItemIdentifier, entries: list) -> list:
+    def msgproc_log(msg: str):
+        msgproc.log(f"handler_element_artist_role_initial {msg}")
     verbose: bool = config.get_verbose_logging()
     artist_initial: str = item_identifier.get(ItemIdentifierKey.THING_VALUE)
     artist_role: str = item_identifier.get(ItemIdentifierKey.ARTIST_ROLE)
     offset: int = int(item_identifier.get(ItemIdentifierKey.OFFSET, 0))
     if verbose:
-        msgproc.log(f"handler_element_artist_role_initial role [{artist_role}] "
+        msgproc_log(f"role [{artist_role}] "
                     f"initial [{artist_initial}] "
                     f"offset [{offset}]")
     page_size: int = config.get_config_param_as_int(constants.ConfigParam.MAX_ARTISTS_PER_PAGE)
@@ -2832,7 +2861,7 @@ def handler_element_artist_role_initial(objid, item_identifier: ItemIdentifier, 
         offset=offset,
         limit=page_size + 1)
     if verbose:
-        msgproc.log(f"handler_element_artist_role_initial role [{artist_role}] "
+        msgproc_log(f"role [{artist_role}] "
                     f"initial [{artist_initial}] "
                     f"offset [{offset}] "
                     f"got [{len(artists)}] artists")
@@ -2847,7 +2876,7 @@ def handler_element_artist_role_initial(objid, item_identifier: ItemIdentifier, 
             # keep track of artist id with missing cover art
             artist_id_list_missing_cover.append(curr_artist.artist_id)
     if verbose:
-        msgproc.log(f"handler_element_artist_role_initial missing [{len(artist_id_list_missing_cover)}] "
+        msgproc_log(f"missing [{len(artist_id_list_missing_cover)}] "
                     f"cover arts out of [{len(artists)}] "
                     f"missing [{artist_id_list_missing_cover}]")
     # see if we can get cover arts where missing
@@ -2859,19 +2888,19 @@ def handler_element_artist_role_initial(objid, item_identifier: ItemIdentifier, 
         lst: list[ArtistAlbumCoverArt] = cover_list_dict.get(curr_artist_id_missing_cover, [])
         if lst is None or len(lst) == 0:
             if verbose:
-                msgproc.log(f"handler_element_artist_role_initial still no cover art for [{curr_artist_id_missing_cover}]")
+                msgproc_log(f"still no cover art for [{curr_artist_id_missing_cover}]")
             continue
         # just select one and store it
         selected: ArtistAlbumCoverArt | None = persistence.choose_artist_album_cover_art(lst=lst)
         select_cover_art: str | None = selected.cover_art if selected else None
         if verbose:
-            msgproc.log(f"handler_element_artist_role_initial artist_id [{curr_artist_id_missing_cover}] -> [{select_cover_art}]")
+            msgproc_log(f"artist_id [{curr_artist_id_missing_cover}] -> [{select_cover_art}]")
         if select_cover_art is not None:
             cover_arts_by_artist_id[curr_artist_id_missing_cover] = select_cover_art
     initially_missing_cnt: int = len(artist_id_list_missing_cover)
     artist_id_list_missing_cover = list(filter(lambda x: x not in cover_arts_by_artist_id, artist_id_list_missing_cover))
     if verbose and len(artist_id_list_missing_cover) > 0:
-        msgproc.log(f"handler_element_artist_role_initial still missing [{len(artist_id_list_missing_cover)}] "
+        msgproc_log(f"still missing [{len(artist_id_list_missing_cover)}] "
                     f"cover arts out of [{len(artists)}] "
                     f"initially [{initially_missing_cnt}] "
                     "after get_cover_art_list_by_artist_id_list "
@@ -2879,16 +2908,19 @@ def handler_element_artist_role_initial(objid, item_identifier: ItemIdentifier, 
     display_size: int = min(len(artists), page_size)
     has_next: bool = len(artists) == (page_size + 1)
     if verbose:
-        msgproc.log(f"handler_element_artist_role_initial role [{artist_role}] "
+        msgproc_log(f"role [{artist_role}] "
                     f"initial [{artist_initial}] "
                     f"offset [{offset}] "
                     f"got [{len(artists)}] artists "
                     f"display_size [{display_size}] "
                     f"has_next [{has_next}]")
+    artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] = (
+        subsonic_util.load_artist_display_data(
+            artist_id_list=[x.artist_id for x in artists[0:display_size]]))
     for curr_artist in artists[0:display_size]:
         cover_art: str | None = cover_arts_by_artist_id.get(curr_artist.artist_id, None)
         if verbose:
-            msgproc.log(f"handler_element_artist_role_initial for [{artist_role}] "
+            msgproc_log(f"for [{artist_role}] "
                         f"should add [{curr_artist.artist_id}] [{curr_artist.artist_name}] "
                         f"cover_art [{cover_art}]")
         # add entry
@@ -2896,7 +2928,8 @@ def handler_element_artist_role_initial(objid, item_identifier: ItemIdentifier, 
             objid=objid,
             artist_id=curr_artist.artist_id,
             artist_entry_name=(curr_artist.artist_sort_name if curr_artist.artist_sort_name else curr_artist.artist_name),
-            artist_cover_art=cover_art))
+            artist_cover_art=cover_art,
+            artist_display_data_dict=artist_display_data_dict))
     if has_next:
         # get last.
         next_identifier: ItemIdentifier = ItemIdentifier(
@@ -3249,7 +3282,7 @@ def _get_albums_by_title_and_version(album_list: list[Album]) -> dict[tuple[str,
     # Initialize a dictionary that defaults to an empty list
     by_title: dict[tuple[str, str], list[Album]] = defaultdict(list)
     for album in album_list:
-        version: str | None = subsonic_util.get_album_version(album)
+        version: str | None = album.getVersion()
         if version is not None and len(version) > 0:
             key: tuple[str, str] = (subsonic_util.get_album_name(album), version)
             by_title[key].append(album)
@@ -3434,7 +3467,7 @@ def handler_element_artist_albums_filtered_by_title_version(objid, item_identifi
         msgproc.log(f"handler_element_artist_albums_filtered_by_title_version cannot retrieve artist by id {artist_id}")
         persistence.delete_artist_metadata(artist_id=artist_id)
         return entries
-    album_list: list[Album] = [x for x in artist.getAlbumList() if x.getName() == title and subsonic_util.get_album_version(x) == version]
+    album_list: list[Album] = [x for x in artist.getAlbumList() if x.getName() == title and x.getVersion() == version]
     curr: Album
     for curr in album_list:
         entries.append(entry_creator.album_to_entry(
@@ -3668,83 +3701,96 @@ def handler_element_album_focus(
     return entries
 
 
-def handler_element_album_navigable(
-        objid,
-        item_identifier: ItemIdentifier,
+def _dump_album_navigable_metadata(album: Album, album_metadata: AlbumMetadata | None):
+    def msgproc_log(msg: str):
+        msgproc.log(f"_dump_album_navigable_metadata {msg}")
+    verbose: bool = config.get_verbose_logging()
+    if verbose:
+        album_id: str = album.getId()
+        msgproc_log(f"album [{album_id}] -> artist_id: [{album.getArtistId()}]")
+        album_mb_id: str | None = subsonic_util.get_album_musicbrainz_id(album)
+        msgproc_log(f"album [{album_id}] -> album_mbid: [{album_mb_id}]")
+        media_type: str | None = subsonic_util.get_media_type(album)
+        msgproc_log(f"album [{album_id}] -> media type [{media_type}]")
+        release_types: list[str] | None = album.getItem().getByName(constants.ItemKey.RELEASE_TYPES.value, [])
+        msgproc_log(f"album [{album_id}] -> release types [{release_types}]")
+        genres: list[str] = subsonic_util.get_album_genres(
+            album=album,
+            album_metadata=album_metadata)
+        msgproc_log(f"album [{album_id}] -> genres [{genres}]")
+        album_version: str | None = album.getVersion()
+        msgproc_log(f"album [{album_id}] -> version [{album_version}]")
+        album_last_played: str | None = subsonic_util.get_album_played(album)
+        msgproc_log(f"album [{album_id}] -> last played [{album_last_played}]")
+        record_label_names: list[str] = subsonic_util.get_album_record_label_names(album)
+        msgproc_log(f"album [{album_id}] -> record label names [{record_label_names}]")
+
+
+def _add_other_album_versions_entries(
+        objid: Any,
+        album: Album,
+        album_artist_id: str | None,
         entries: list) -> list:
     def msgproc_log(msg: str):
-        msgproc.log(f"handler_element_album_navigable {msg}")
-    verbose: bool = config.get_verbose_logging()
-    album_id: str = item_identifier.get(ItemIdentifierKey.THING_VALUE)
-    album: Album | None = subsonic_util.try_get_album(album_id=album_id)
-    if album is None:
-        msgproc_log(f"Album [{album_id}] not found")
-        persistence.delete_album_metadata(album_id=album_id)
+        msgproc.log(f"_add_other_album_versions_entries {msg}")
+    # other versions of the same album? only if album has artist id
+    if album_artist_id is None:
         return entries
-    album_artist_id: str | None = album.getArtistId()
-    album_metadata: AlbumMetadata | None = cache_actions.on_album(album=album)
-    clean_title: str = subsonic_util.get_album_name(album)
-    album_mb_id: str | None = subsonic_util.get_album_musicbrainz_id(album)
-    media_type: str | None = subsonic_util.get_media_type(album)
-    release_types: list[str] | None = album.getItem().getByName(constants.ItemKey.RELEASE_TYPES.value, [])
-    genres: list[str] = subsonic_util.get_album_genres(
-        album=album,
-        album_metadata=album_metadata)
-    album_version: str | None = subsonic_util.get_album_version(album)
-    album_groupings: list[str] = subsonic_util.get_album_groupings(
-        album=album,
-        album_metadata=album_metadata)
-    msgproc_log(f"album [{album_id}] -> groupings [{album_groupings}]")
-    album_last_played: str | None = subsonic_util.get_album_played(album)
-    record_label_names: list[str] = subsonic_util.get_album_record_label_names(album)
-    if verbose:
-        msgproc_log(f"album [{album_id}] -> artist_id: [{album.getArtistId()}]")
-        msgproc_log(f"album [{album_id}] -> album_mbid: [{album_mb_id}]")
-        msgproc_log(f"album [{album_id}] -> media type [{media_type}]")
-        msgproc_log(f"album [{album_id}] -> release types [{release_types}]")
-        msgproc_log(f"album [{album_id}] -> genres [{genres}]")
-        msgproc_log(f"album [{album_id}] -> version [{album_version}]")
-        msgproc_log(f"album [{album_id}] -> last played [{album_last_played}]")
-        msgproc_log(f"album [{album_id}] -> record label names [{record_label_names}]")
-    album_entry: dict[str, Any] = entry_creator.album_to_entry(
-        objid=objid,
-        album=album,
-        album_metadata=album_metadata)
-    # set title a little differently here ...
-    title: str = clean_title
-    # album year if available
-    if config.get_config_param_as_bool(constants.ConfigParam.APPEND_YEAR_TO_ALBUM_VIEW) and has_year(album):
-        title = f"{title} [{get_album_year_str(album)}]"
-    # add genre if allowed
-    title = subsonic_util.append_genre_to_artist_entry_name_if_allowed(
-        entry_name=title,
-        album=album,
-        config_getter=(lambda: config.get_config_param_as_bool(constants.ConfigParam.ALLOW_GENRE_IN_ALBUM_VIEW)),
-        album_metadata=album_metadata)
-    # badge if available
-    album_quality_badge: str | None = album_metadata.quality_badge if album_metadata else None
-    title = subsonic_util.append_album_badge_to_album_title(
-        current_albumtitle=title,
-        album_quality_badge=album_quality_badge,
-        album_entry_type=constants.AlbumEntryType.ALBUM_VIEW,
-        is_search_result=False)
-    title = subsonic_util.append_album_version_to_album_title(
-        current_album_name=title,
-        clean_album_name=subsonic_util.get_album_name(album),
-        album_version=album_version,
-        album_entry_type=constants.AlbumEntryType.ALBUM_VIEW,
-        is_search_result=False)
-    if album_mb_id and config.get_config_param_as_bool(constants.ConfigParam.SHOW_ALBUM_MBID_IN_ALBUM_VIEW):
-        if config.get_config_param_as_bool(constants.ConfigParam.SHOW_ALBUM_MB_ID_AS_PLACEHOLDER):
-            title = f"{title} [mb]"
-        else:
-            title = f"{title} [mb:{album_mb_id}]"
-    upnp_util.set_track_title(title, album_entry)
-    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_QUALITY, album_quality_badge, album_entry)
-    subsonic_util.set_album_metadata(
-        album_metadata=album_metadata,
-        target=album_entry)
-    entries.append(album_entry)
+    other_albums: list[DuplicateAlbumOccurrence] = persistence.get_other_albums_by_name(
+        artist_id=album_artist_id,
+        album_name=album.getName(),
+        other_than_album_id=album.getId())
+    msgproc_log(f"found {len(other_albums)} other albums with same title for album [{album.getId()}] [{album.getName()}]")
+    md_dict: dict[str, AlbumMetadata] = persistence.get_album_metadata_dict(album_id_list=[x.album_id for x in other_albums])
+    for curr in other_albums:
+        # add entry for the occurrence
+        # we are in a navigable album, so we create another navigable album
+        album_identifier: ItemIdentifier = ItemIdentifier(
+            ElementType.NAVIGABLE_ALBUM.element_name,
+            curr.album_id)
+        album_obj_id: str = identifier_util.create_objid(
+            objid=objid,
+            id=identifier_util.create_id_from_identifier(album_identifier))
+        entry_title: str = f"{curr.album_name} [{curr.album_version}]" if curr.album_version else curr.album_name
+        # do we have a release date? If so, we can add it to the title
+        ard_year: int | None = curr.album_release_date_year
+        if ard_year is not None:
+            rd: str = f"{int(ard_year):04d}"
+            if curr.album_release_date_month is not None:
+                rd += f"-{int(curr.album_release_date_month):02d}"
+                if curr.album_release_date_day is not None:
+                    rd += f"-{int(curr.album_release_date_day):02d}"
+            entry_title = f"{entry_title} [{rd}]"
+        # show quality badge if available
+        if curr.quality_badge is not None:
+            entry_title = f"{entry_title} [{curr.quality_badge}]"
+        other_album_entry: dict[str, Any] = upmplgutils.direntry(
+            id=album_obj_id,
+            pid=objid,
+            title=entry_title)
+        upnp_util.set_artist(artist=curr.album_display_artist, target=other_album_entry)
+        # upnp_util.set_class_album(target=album_entry)
+        upnp_util.set_album_art_from_uri(
+            album_art_uri=subsonic_util.build_cover_art_url(item_id=curr.album_cover_art),
+            target=other_album_entry)
+        subsonic_util.set_album_metadata(
+            album_metadata=md_dict.get(curr.album_id),
+            target=other_album_entry)
+        # change the title prepending a string to indicate that this is a different album with the same title
+        other_album_entry["tt"] = f"Other Version: {other_album_entry['tt']}"
+        entries.append(other_album_entry)
+    return entries
+
+
+def _add_album_artists_entries(
+        objid: Any,
+        album: Album,
+        album_id: str,
+        album_artist_id: str | None,
+        entries: list) -> list:
+    def msgproc_log(msg: str):
+        msgproc.log(f"_add_album_artists_entries {msg}")
+    verbose: bool = config.get_verbose_logging()
     # add artist if needed
     skip_artist_id_set: set[str] = set()
     # additional...
@@ -3759,17 +3805,17 @@ def handler_element_album_navigable(
                     f"but we have [{additional_artist_len}]")
         # reset additional so they are not presented
         inline_additional_artists_for_album = False
-    curr_additional: subsonic_util.ArtistsOccurrence
-    for curr_additional in additional:
-        msgproc_log(f"for album_id [{album.getId()}] "
-                    f"found artist_id:[{curr_additional.artist_id}] "
-                    f"name:[{curr_additional.artist_name}]")
+    if verbose:
+        for curr_additional in additional:
+            msgproc_log(f"for album_id [{album.getId()}] "
+                        f"found artist_id:[{curr_additional.artist_id}] "
+                        f"name:[{curr_additional.artist_name}]")
     if inline_additional_artists_for_album and len(additional) > 0:
         msgproc_log(f"adding {len(additional)} additional artists "
                     f"[{[c.artist_id for c in additional]}] "
-                    f"skip_artist_id_set [{skip_artist_id_set}] ...")
-        msgproc_log("before create_entries_for_album_additional_artists")
-        additional_artist_entries: list[dict[str, Any]] = create_entries_for_album_additional_artists(
+                    f"skip_artist_id_set [{skip_artist_id_set}] "
+                    "before create_entries_for_album_additional_artists ...")
+        additional_artist_entries: list[dict[str, Any]] = _create_entries_for_album_additional_artists(
             objid=objid,
             album_id=album_id,
             additional=additional,
@@ -3811,52 +3857,80 @@ def handler_element_album_navigable(
             album_art_uri=random_artist_cover_art_uri,
             target=additional_album_artists_entry)
         entries.append(additional_album_artists_entry)
-    # other versions of the same album? only if album has artist id
-    if album_artist_id is not None:
-        other_albums: list[DuplicateAlbumOccurrence] = persistence.get_other_albums_by_name(
-            artist_id=album_artist_id,
-            album_name=album.getName(),
-            other_than_album_id=album.getId())
-        msgproc_log(f"found {len(other_albums)} other albums with same title for album [{album.getId()}] [{album.getName()}]")
-        md_dict: dict[str, AlbumMetadata] = persistence.get_album_metadata_dict(album_id_list=[x.album_id for x in other_albums])
-        curr: DuplicateAlbumOccurrence
-        for curr in other_albums:
-            # add entry for the occurrence
-            # we are in a navigable album, so we create another navigable album
-            album_identifier: ItemIdentifier = ItemIdentifier(
-                ElementType.NAVIGABLE_ALBUM.element_name,
-                curr.album_id)
-            album_obj_id: str = identifier_util.create_objid(
-                objid=objid,
-                id=identifier_util.create_id_from_identifier(album_identifier))
-            entry_title: str = f"{curr.album_name} [{curr.album_version}]" if curr.album_version else curr.album_name
-            # do we have a release date? If so, we can add it to the title
-            ard_year: int | None = curr.album_release_date_year
-            if ard_year is not None:
-                rd: str = f"{int(ard_year):04d}"
-                if curr.album_release_date_month is not None:
-                    rd += f"-{int(curr.album_release_date_month):02d}"
-                    if curr.album_release_date_day is not None:
-                        rd += f"-{int(curr.album_release_date_day):02d}"
-                entry_title = f"{entry_title} [{rd}]"
-            # show quality badge if available
-            if curr.quality_badge is not None:
-                entry_title = f"{entry_title} [{curr.quality_badge}]"
-            other_album_entry: dict[str, Any] = upmplgutils.direntry(
-                id=album_obj_id,
-                pid=objid,
-                title=entry_title)
-            upnp_util.set_artist(artist=curr.album_display_artist, target=other_album_entry)
-            # upnp_util.set_class_album(target=album_entry)
-            upnp_util.set_album_art_from_uri(
-                album_art_uri=subsonic_util.build_cover_art_url(item_id=curr.album_cover_art),
-                target=other_album_entry)
-            subsonic_util.set_album_metadata(
-                album_metadata=md_dict.get(curr.album_id),
-                target=other_album_entry)
-            # change the title prepending a string to indicate that this is a different album with the same title
-            other_album_entry["tt"] = f"Other Version: {other_album_entry['tt']}"
-            entries.append(other_album_entry)
+    return entries
+
+
+def handler_element_album_navigable(
+        objid,
+        item_identifier: ItemIdentifier,
+        entries: list) -> list:
+    def msgproc_log(msg: str):
+        msgproc.log(f"handler_element_album_navigable {msg}")
+    album_id: str = item_identifier.get(ItemIdentifierKey.THING_VALUE)
+    album: Album | None = subsonic_util.try_get_album(album_id=album_id)
+    if album is None:
+        msgproc_log(f"Album [{album_id}] not found")
+        persistence.delete_album_metadata(album_id=album_id)
+        return entries
+    album_artist_id: str | None = album.getArtistId()
+    album_metadata: AlbumMetadata | None = cache_actions.on_album(album=album)
+    album_groupings: list[str] = subsonic_util.get_album_groupings(
+        album=album,
+        album_metadata=album_metadata)
+    msgproc_log(f"album [{album_id}] -> groupings [{album_groupings}]")
+    _dump_album_navigable_metadata(album=album, album_metadata=album_metadata)
+    album_entry: dict[str, Any] = entry_creator.album_to_entry(
+        objid=objid,
+        album=album,
+        album_metadata=album_metadata)
+    # set title a little differently here ...
+    title: str = subsonic_util.get_album_name(album)
+    # album year if available
+    if config.get_config_param_as_bool(constants.ConfigParam.APPEND_YEAR_TO_ALBUM_VIEW) and has_year(album):
+        title = f"{title} [{get_album_year_str(album)}]"
+    # add genre if allowed
+    title = subsonic_util.append_genre_to_artist_entry_name_if_allowed(
+        entry_name=title,
+        album=album,
+        config_getter=(lambda: config.get_config_param_as_bool(constants.ConfigParam.ALLOW_GENRE_IN_ALBUM_VIEW)),
+        album_metadata=album_metadata)
+    # badge if available
+    album_quality_badge: str | None = album_metadata.quality_badge if album_metadata else None
+    title = subsonic_util.append_album_badge_to_album_title(
+        current_albumtitle=title,
+        album_quality_badge=album_quality_badge,
+        album_entry_type=constants.AlbumEntryType.ALBUM_VIEW,
+        is_search_result=False)
+    title = subsonic_util.append_album_version_to_album_title(
+        current_album_name=title,
+        clean_album_name=subsonic_util.get_album_name(album),
+        album_version=album.getVersion(),
+        album_entry_type=constants.AlbumEntryType.ALBUM_VIEW,
+        is_search_result=False)
+    album_mb_id: str | None = subsonic_util.get_album_musicbrainz_id(album)
+    if album_mb_id and config.get_config_param_as_bool(constants.ConfigParam.SHOW_ALBUM_MBID_IN_ALBUM_VIEW):
+        if config.get_config_param_as_bool(constants.ConfigParam.SHOW_ALBUM_MB_ID_AS_PLACEHOLDER):
+            title = f"{title} [mb]"
+        else:
+            title = f"{title} [mb:{album_mb_id}]"
+    upnp_util.set_track_title(title, album_entry)
+    subsonic_util.set_album_metadata(
+        album_metadata=album_metadata,
+        target=album_entry)
+    entries.append(album_entry)
+    # add additional artists if needed
+    entries = _add_album_artists_entries(
+        objid=objid,
+        album=album,
+        album_id=album_id,
+        album_artist_id=album_artist_id,
+        entries=entries)
+    # other versions of the same album?
+    entries = _add_other_album_versions_entries(
+        objid=objid,
+        album=album,
+        album_artist_id=album_artist_id,
+        entries=entries)
     # add focus
     entry: dict[str, Any] = entry_creator.album_id_to_album_focus(objid=objid, album=album)
     entries.append(entry)
@@ -3888,19 +3962,29 @@ def handler_additional_album_artists(
                                                             if len(additional) > page_size
                                                             else None)
     sliced: list[subsonic_util.ArtistsOccurrence] = additional[0:min(len(additional), page_size)]
+    artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] = (
+        subsonic_util.load_artist_display_data(
+            artist_id_list=[x.artist_id for x in sliced]))
     for current in sliced:
         entry_name: str = current.artist_name
         if config.get_config_param_as_bool(constants.ConfigParam.SHOW_ARTIST_ID):
             entry_name = f"{entry_name} [{current.artist_id}]"
-        entry_name = subsonic_util.append_cached_mb_id_to_artist_entry_name_if_allowed(
+        artist_display_data: subsonic_util.ArtistDisplayData | None = (
+            artist_display_data_dict.get(current.artist_id))
+        artist_metadata: persistence.ArtistMetadata | None = (
+            artist_display_data.artist_metadata
+            if artist_display_data is not None
+            else None)
+        entry_name = subsonic_util.append_mb_id_to_artist_entry_name_if_allowed(
             entry_name=entry_name,
-            artist_id=current.artist_id)
+            artist_mb_id=(artist_metadata.artist_musicbrainz_id if artist_metadata else None))
         curr_entry: dict[str, Any] = entry_creator.artist_to_entry_raw(
             objid=objid,
             artist_id=current.artist_id,
             artist_entry_name=current.artist_name,
             additional_identifier_properties={
-                ItemIdentifierKey.ALBUM_ID_REF_FOR_ARTIST: album_id})
+                ItemIdentifierKey.ALBUM_ID_REF_FOR_ARTIST: album_id},
+            artist_display_data_dict=artist_display_data_dict)
         if curr_entry:
             entries.append(curr_entry)
     if next_artist:
@@ -3929,19 +4013,21 @@ def handler_additional_album_artists(
     return entries
 
 
-def create_entries_for_album_additional_artists(
+def _create_entries_for_album_additional_artists(
         objid: Any,
         album_id: str,
         additional: list[subsonic_util.ArtistsOccurrence],
         skip_artist_id_set: set[str] | None,
         fallback_cover_art: str | None = None) -> list[dict[str, Any]]:
     def msgproc_log(msg: str):
-        msgproc.log(f"create_entries_for_album_additional_artists {msg}")
+        msgproc.log(f"_create_entries_for_album_additional_artists {msg}")
     unique_artist_id_set: set[str] = set()
     artist_entries: list[dict[str, Any]] = []
     artist_id_list: list[str] = [x.artist_id for x in additional]
     cover_dict: dict[str, list[ArtistAlbumCoverArt]] = persistence.get_cover_art_list_by_artist_id_list(
         artist_id_list=artist_id_list)
+    artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] = (
+        subsonic_util.load_artist_display_data(artist_id_list=artist_id_list))
     curr_artist: subsonic_util.ArtistsOccurrence
     for curr_artist in additional:
         msgproc_log(f"Processing curr_artist [{curr_artist.artist_id}] [{curr_artist.artist_name}] ...")
@@ -3958,8 +4044,12 @@ def create_entries_for_album_additional_artists(
             # do we know the artist mb id?
             if config.get_config_param_as_bool(constants.ConfigParam.SHOW_ARTIST_MB_ID):
                 # see if we have it cached.
-                artist_metadata: persistence.ArtistMetadata | None = persistence.get_artist_metadata(artist_id=curr_artist.artist_id)
-                # artist_mb_id: str = cache_actions.get_artist_mb_id(curr_artist.id)
+                artist_display_data: subsonic_util.ArtistDisplayData | None = (
+                    artist_display_data_dict.get(curr_artist.artist_id))
+                artist_metadata: persistence.ArtistMetadata | None = (
+                    artist_display_data.artist_metadata
+                    if artist_display_data is not None
+                    else None)
                 artist_mb_id: str | None = artist_metadata.artist_musicbrainz_id if artist_metadata else None
                 if artist_mb_id:
                     if config.get_config_param_as_bool(constants.ConfigParam.DUMP_ACTION_ON_MB_ALBUM_CACHE):
@@ -3987,7 +4077,8 @@ def create_entries_for_album_additional_artists(
                 artist_entry_name=curr_artist.artist_name,
                 artist_cover_art=cover_art,
                 album_cover_art=fallback_cover_art,
-                additional_identifier_properties=additional_identifier_properties))
+                additional_identifier_properties=additional_identifier_properties,
+                artist_display_data_dict=artist_display_data_dict))
             msgproc_log(f"Adding artist_id: [{curr_artist.artist_id}] to unique_artist_id_set ...")
             unique_artist_id_set.add(curr_artist.artist_id)
         else:
@@ -4119,13 +4210,17 @@ def handler_element_similar_artists(objid, item_identifier: ItemIdentifier, entr
     if not res.isOk():
         raise AppException(f"Cannot get artist info for artist_id {artist_id}")
     sim_artist_list: list[SimilarArtist] = res.getObj().getSimilarArtists()
+    artist_display_data_dict: dict[str, subsonic_util.ArtistDisplayData] = (
+        subsonic_util.load_artist_display_data(
+            artist_id_list=[x.getId() for x in sim_artist_list]))
     sim_artist: SimilarArtist
     for sim_artist in sim_artist_list:
         entries.append(entry_creator.artist_to_entry_raw(
             objid=objid,
             artist_id=sim_artist.getId(),
             artist_cover_art=subsonic_util.get_artist_cover_art(artist=sim_artist),
-            artist_entry_name=sim_artist.getName()))
+            artist_entry_name=sim_artist.getName(),
+            artist_display_data_dict=artist_display_data_dict))
     return entries
 
 
@@ -4215,6 +4310,9 @@ def handler_element_album_simple(objid, item_identifier: ItemIdentifier, entries
     cache_actions.on_album(album=album)
     # mix tracks?
     if config.get_config_param_as_bool(constants.ConfigParam.ALLOW_MIX_ALBUM_VERSIONS):
+        # keep track of disc title by number
+        disc_titles: list[DiscTitle] = subsonic_util.get_disc_titles_from_album(album=album)
+        disc_tytle_by_number: dict[int, DiscTitle] = {x.disc_num: x for x in disc_titles}
         # we always present tracks, otherwise we fall back to presenting versions (if there are multiple versions)
         if verbose:
             msgproc_log(f"preparing mixed content for album_id [{album_id}] ...")
@@ -4251,10 +4349,16 @@ def handler_element_album_simple(objid, item_identifier: ItemIdentifier, entries
                     options=options,
                     option_key=OptionKey.FORCE_TRACK_NUMBER,
                     option_value=track_count)
-                entries.append(entry_creator.song_to_entry(
+                track_entry: dict[str, Any] = entry_creator.song_to_entry(
                     objid=objid,
                     song=best_version,
-                    options=options))
+                    options=options)
+                curr_dn: int | None = best_version.getDiscNumber()
+                if curr_dn is not None and curr_dn in disc_tytle_by_number:
+                    disc_title: DiscTitle = disc_tytle_by_number[curr_dn]
+                    if disc_title.has_title:
+                        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_DISC_TITLE, disc_title.title, track_entry)
+                entries.append(track_entry)
         return entries
     if album_tracks and album_tracks.getAlbumVersionCount() > 1:
         msgproc_log(f"album_id [{album_id}] -> [{album_tracks.getAlbumVersionCount()}] versions")
@@ -4314,8 +4418,9 @@ def handler_element_radio_station(objid, item_identifier: ItemIdentifier, entrie
             select_station = station
             break
     if select_station is not None:
-        station_entry: dict[str, Any] = _station_to_entry(objid, select_station)
-        entries.append(station_entry)
+        station_entry: dict[str, Any] | None = _station_to_entry(objid, select_station)
+        if station_entry is not None:
+            entries.append(station_entry)
     return entries
 
 
@@ -4433,15 +4538,17 @@ def get_group_artists_item_list() -> list[Any]:
 
 
 def handler_tag_group_artists(objid, item_identifier: ItemIdentifier, entries: list) -> list:
+    def msgproc_log(msg: str):
+        msgproc.log(f"handler_tag_group_artists {msg}")
     tag_list: list[Any] = get_group_artists_item_list()
     verbose: bool = config.get_verbose_logging()
     random_size: int = 100
-    msgproc.log(f"handler_tag_group_artists getting [{random_size}] random songs ...")
+    msgproc_log(f"getting [{random_size}] random songs ...")
     res: Response[AlbumList] = connector_provider.get().getRandomAlbumList(
         size=random_size,
         musicFolderId=config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID))
     album_list: list[Album] = res.getObj().getAlbums() if res and res.isOk() else []
-    msgproc.log(f"handler_tag_group_artists got [{len(album_list)}] random songs")
+    msgproc_log(f"got [{len(album_list)}] random songs")
     # filter out songs without cover art
     album_list = list(filter(lambda x: x.getCoverArt() is not None, album_list))
     # unique cover arts
@@ -4454,7 +4561,7 @@ def handler_tag_group_artists(objid, item_identifier: ItemIdentifier, entries: l
     current_tag: TagType
     for current_tag in tag_list:
         if isinstance(current_tag, TagType):
-            msgproc.log(f"handler_tag_group_artists current_tag [{current_tag.tag_name}] ...")
+            msgproc_log(f"current_tag [{current_tag.tag_name}] ...")
             entry: dict[str, Any] = create_entry_for_tag(objid, current_tag)
             upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.DESCRIPTION, current_tag.description, entry)
             in_set: bool = len(unique_cover_art_set) > 0
@@ -4475,7 +4582,7 @@ def handler_tag_group_artists(objid, item_identifier: ItemIdentifier, entries: l
     fav_artists: list[Artist] = []
     fav_res: Response[Starred] = request_cache.get_starred()
     fav_artists = fav_res.getObj().getArtists() if fav_res.isOk() else []
-    msgproc.log(f"handler_tag_group_artists favorite artists count: [{len(fav_artists)}]")
+    msgproc_log(f"favorite artists count: [{len(fav_artists)}]")
     select_fav: Artist | None = secrets.choice(fav_artists) if fav_artists and len(fav_artists) > 0 else None
     add_fav: bool = (config.get_config_param_as_bool(constants.ConfigParam.SHOW_EMPTY_FAVORITES)
                      or select_fav is not None)
@@ -4483,16 +4590,16 @@ def handler_tag_group_artists(objid, item_identifier: ItemIdentifier, entries: l
         fav_artist_entry: dict[str, Any] = create_entry_for_tag(objid, TagType.FAVORITE_ARTISTS)
         upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.DESCRIPTION, TagType.FAVORITE_ARTISTS.description, fav_artist_entry)
         if select_fav:
-            msgproc.log(f"handler_tag_group_artists fav_artist [{select_fav.getId()}] "
+            msgproc_log(f"fav_artist [{select_fav.getId()}] "
                         f"[{select_fav.getName() if select_fav else None}]")
             fav_art_uri: str | None = None
             artist_cover_art: str | None = subsonic_util.get_artist_cover_art(artist=select_fav)
             if verbose:
-                msgproc.log(f"handler_tag_group_artists got cover art from artist: [{'yes' if artist_cover_art else 'no'}] "
+                msgproc.log(f"got cover art from artist: [{'yes' if artist_cover_art else 'no'}] "
                             f"CoverArt: [{artist_cover_art}]")
             if not artist_cover_art:
                 if config.get_verbose_logging():
-                    msgproc.log(f"handler_tag_group_artists artist [{select_fav.getId()}] [{select_fav.getName()}] "
+                    msgproc_log(f"artist [{select_fav.getId()}] [{select_fav.getName()}] "
                                 "has no cover art, using albums (slower) ...")
                 fav_art_uri = art_retriever.get_album_cover_art_url_by_artist_id(artist_id=select_fav.getId())
             else:
@@ -4660,41 +4767,44 @@ def tag_to_entry(
 
 
 def show_tag_entries(objid, entries: list) -> list:
+    def msgproc_log(msg: str):
+        msgproc.log(f"show_tag_entries {msg}")
     verbose: bool = config.get_verbose_logging()
     if verbose:
         msgproc.log("show_tag_entries starting ...")
     context: TagToEntryContext = TagToEntryContext()
     for tag in TagType:
-        if config.is_tag_supported(tag):
-            if tag_enabled_in_initial_page(tag):
-                if verbose:
-                    msgproc.log(f"show_tag_entries adding tag [{tag}] ...")
-                start_time: float = time.time()
-                # is there a precondition?
-                precondition: Callable[[], bool] | None = (__tag_show_precondition.get(tag.tag_name, None))
-                # we show if there is no precondition or if the precondition returns True
-                do_show: bool = (precondition is None) or precondition()
-                if do_show:
-                    if verbose:
-                        msgproc.log(f"show_tag_entries actually showing tag [{tag}] ...")
-                    tag_to_entry_res: _TagToEntryResult = tag_to_entry(
-                        objid=objid,
-                        tag=tag,
-                        context=context)
-                    tag_entry: dict[str, Any] = tag_to_entry_res.entry
-                    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.DESCRIPTION, tag.description, tag_entry)
-                    entries.append(tag_entry)
-                    if verbose:
-                        msgproc.log(f"show_tag_entries finished showing tag [{tag}]")
-                elapsed: float = time.time() - start_time
-                msgproc.log(f"show_tag_entries adding tag [{tag}] "
-                            f"shown [{'yes' if do_show else 'no'}] "
-                            f"took [{elapsed:.3f}].")
-        else:
+        if not config.is_tag_supported(tag):
             if verbose:
-                msgproc.log(f"show_tag_entries skipping unsupported [{tag}]")
+                msgproc_log(f"skipping unsupported [{tag}]")
+            continue
+        if not tag_enabled_in_initial_page(tag):
+            continue
+        if verbose:
+            msgproc_log(f"adding tag [{tag}] ...")
+        start_time: float = time.time()
+        # is there a precondition?
+        precondition: Callable[[], bool] | None = (__tag_show_precondition.get(tag.tag_name, None))
+        # we show if there is no precondition or if the precondition returns True
+        do_show: bool = (precondition is None) or precondition()
+        if do_show:
+            if verbose:
+                msgproc_log(f"actually showing tag [{tag}] ...")
+            tag_to_entry_res: _TagToEntryResult = tag_to_entry(
+                objid=objid,
+                tag=tag,
+                context=context)
+            tag_entry: dict[str, Any] = tag_to_entry_res.entry
+            upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.DESCRIPTION, tag.description, tag_entry)
+            entries.append(tag_entry)
+            if verbose:
+                msgproc_log(f"finished showing tag [{tag}]")
+        elapsed: float = time.time() - start_time
+        msgproc_log(f"adding tag [{tag}] "
+                    f"shown [{'yes' if do_show else 'no'}] "
+                    f"took [{elapsed:.3f}].")
     if verbose:
-        msgproc.log("show_tag_entries finished.")
+        msgproc_log("finished.")
     return entries
 
 
@@ -5197,12 +5307,16 @@ def search(a):
                     offset=offset,
                     count=count)
                 #artist: ArtistIdNameCoverArt
+                artist_display_data_by_track: dict[str, subsonic_util.ArtistDisplayData] = (
+                    subsonic_util.load_artist_display_data(
+                        artist_id_list=[x.artist_id for x in artist_list_by_track]))
                 for artist in artist_list_by_track:
                     entries.append(entry_creator.artist_to_entry_raw(
                         objid=objid,
                         artist_id=artist.artist_id,
                         artist_entry_name=artist.artist_name if artist.artist_name else "",
-                        artist_cover_art=artist.cover_art))
+                        artist_cover_art=artist.cover_art,
+                        artist_display_data_dict=artist_display_data_by_track))
                     resultset_length += 1
             else:
                 msgproc.log(f"unimplemented search schema objkind [{objkind}] field [{field}]")
@@ -5278,6 +5392,9 @@ def search(a):
                 musicFolderId=config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID))
             artist_list_by_artist_name: list[Artist] = search_result_by_artist.getArtists()
             log_search_duration(search_type="artist", what=value, how_many=len(artist_list_by_artist_name), start=search_start)
+            artist_display_data_by_artist_name: dict[str, subsonic_util.ArtistDisplayData] = (
+                subsonic_util.load_artist_display_data(
+                    artist_id_list=[x.getId() for x in artist_list_by_artist_name]))
             for current_artist in artist_list_by_artist_name:
                 curr_roles: list[str] | None = current_artist.getItem().getByName("roles", [])
                 msgproc.log(f"found artist [{current_artist.getName()}] "
@@ -5298,7 +5415,8 @@ def search(a):
                         entry_title = f"{entry_title} [mb:{artist_mb_id}]"
                 entries.append(entry_creator.artist_to_entry(
                     objid=objid,
-                    artist=current_artist))
+                    artist=current_artist,
+                    artist_display_data_dict=artist_display_data_by_artist_name))
                 resultset_length += 1
     else:
         # objkind is set
@@ -5353,6 +5471,9 @@ def search(a):
                 musicFolderId=config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID))
             artist_list: list[Artist] = search_result_type_artist.getArtists()
             log_search_duration(search_type="artist", what=value, how_many=len(artist_list), start=search_start)
+            artist_display_data_by_objkind: dict[str, subsonic_util.ArtistDisplayData] = (
+                subsonic_util.load_artist_display_data(
+                    artist_id_list=[x.getId() for x in artist_list]))
             current_artist: Artist
             for current_artist in artist_list:
                 roles: list[str] | None = current_artist.getItem().getByName("roles", [])
@@ -5361,7 +5482,8 @@ def search(a):
                             f"artist art [{subsonic_util.get_artist_cover_art(current_artist)}]")
                 entries.append(entry_creator.artist_to_entry(
                     objid=objid,
-                    artist=current_artist))
+                    artist=current_artist,
+                    artist_display_data_dict=artist_display_data_by_objkind))
                 resultset_length += 1
     msgproc.log(f"Search for [{value}] as [{field}] with objkind [{objkind}] returned [{resultset_length}] entries -> [{len(entries)}]")
     return _returnentries(entries, no_cache=without_cache)

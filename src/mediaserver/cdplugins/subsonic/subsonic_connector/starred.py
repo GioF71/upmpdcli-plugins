@@ -1,6 +1,6 @@
-from .item import Item
-from .artist import Artist
 from .album import Album
+from .artist import Artist
+from .item import Item
 from .song import Song
 
 

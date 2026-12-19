@@ -1,5 +1,4 @@
 from .item import Item
-# from .playlist_entry import PlaylistEntry
 
 
 class MusicFolder:
@@ -22,7 +21,7 @@ class MusicFolder:
     def getItem(self): return self.__select_item
 
     def getId(self) -> str:
-        return self.__select_item.getByName("id")
+        return self.__select_item.getMandatoryByName("id")
 
-    def getName(self) -> str:
+    def getName(self) -> str | None:
         return self.__select_item.getByName("name")

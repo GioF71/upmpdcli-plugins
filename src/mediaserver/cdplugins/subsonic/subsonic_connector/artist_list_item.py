@@ -15,11 +15,11 @@ class ArtistListItem:
         v: str | None = self.__item.getByName("name", "")
         return v if v else ""
 
-    def getAlbumCount(self) -> str:
-        return self.__item.getByName("albumCount")
+    def getAlbumCount(self) -> int | None:
+        return self.__item.getIntByName("albumCount")
 
-    def getCoverArt(self) -> str:
+    def getCoverArt(self) -> str | None:
         return self.__item.getByName("coverArt")
 
-    def getArtistImageUrl(self) -> str:
+    def getArtistImageUrl(self) -> str | None:
         return self.__item.getByName("artistImageUrl")

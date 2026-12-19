@@ -777,7 +777,7 @@ link:https://www.navidrome.org[Navidrome] instance, but there is nothing Navidro
 code.
 
 NOTE: The plugin needs the installation of the
-link:https://pypi.org/project/subsonic-connector[subsonic-connector] Python package.
+link:https://pypi.org/project/py-sonic[py-sonic] Python package.
 
 List of currently available features:
 
@@ -956,7 +956,7 @@ sudo -u upmpdcli python3 /usr/share/upmpdcli/cdplugins/tidal/get_credentials.py 
   -f /var/cache/upmpdcli/tidal/oauth2.credentials.json
 ....
 
-or 
+or
 
 ....
 sudo -u upmpdcli python3 /usr/share/upmpdcli/cdplugins/tidal/get_credentials.py \
@@ -994,7 +994,7 @@ April 2026: a Qobuz API change broke upmpdcli connectivity. This is fixed in upm
 
 This was initially based on the service API from the
 link:https://github.com/tidalf/plugin.audio.qobuz[Kodi add-on], by Joachim Basmaison and Cyril
-Leclerc, with the upper-level code adapted from the Tidal add-on, and bits later taken from 
+Leclerc, with the upper-level code adapted from the Tidal add-on, and bits later taken from
 https://github.com/vitiko98/qobuz-dl[qobuz-dl].
 
 The WEB API is not officially supported by Qobuz, and may just stop to work one day.
@@ -1017,7 +1017,7 @@ The new connection method needs an initial user interaction:
 - The URL will take you to the Qobuz WEB site, where you will be asked to log in. Qobuz will then
   instruct the browser to send an authorization token and other data to the upmpdcli internal WEB
   server, which will save them to a cached file and should then produce a success page in the
-  browser. 
+  browser.
 
 This operation is only performed once, or at least very rarely.
 

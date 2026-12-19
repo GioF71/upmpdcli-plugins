@@ -14,6 +14,8 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
+from functools import singledispatch
+
 import subsonic_util
 from album_metadata import AlbumMetadata
 from artist_metadata import ArtistMetadata
@@ -21,6 +23,41 @@ from subsonic_connector.album import Album
 from subsonic_connector.artist import Artist
 from subsonic_connector.playlist import Playlist
 from subsonic_connector.song import Song
+
+
+@singledispatch
+def _get_cover_art(obj: object) -> str | None:
+    return None
+
+
+@_get_cover_art.register
+def _(obj: Album) -> str | None:
+    return obj.getCoverArt()
+
+
+@_get_cover_art.register
+def _(obj: Artist) -> str | None:
+    return subsonic_util.get_artist_cover_art(artist=obj)
+
+
+@_get_cover_art.register
+def _(obj: AlbumMetadata) -> str | None:
+    return obj.album_cover_art
+
+
+@_get_cover_art.register
+def _(obj: ArtistMetadata) -> str | None:
+    return obj.artist_cover_art
+
+
+@_get_cover_art.register
+def _(obj: Song) -> str | None:
+    return obj.getCoverArt()
+
+
+@_get_cover_art.register
+def _(obj: Playlist) -> str | None:
+    return obj.getCoverArt()
 
 
 class RetrievedArt:
@@ -32,52 +69,12 @@ class RetrievedArt:
 
     @property
     def obj_cover_art(self) -> str | None:
-        if self._obj is None:
-            return None
-        # we go case by case (replace with a dict maybe later on for cleaner code)
-        if isinstance(self._obj, Album):
-            album: Album = self._obj
-            return album.getCoverArt()
-        elif isinstance(self._obj, Artist):
-            artist: Artist = self._obj
-            return subsonic_util.get_artist_cover_art(artist=artist)
-        elif isinstance(self._obj, AlbumMetadata):
-            album_md: AlbumMetadata = self._obj
-            return album_md.album_cover_art
-        elif isinstance(self._obj, ArtistMetadata):
-            artist_md: ArtistMetadata = self._obj
-            return artist_md.artist_cover_art
-        elif isinstance(self._obj, Song):
-            song: Song = self._obj
-            return song.getCoverArt()
-        elif isinstance(self._obj, Playlist):
-            playlist: Playlist = self._obj
-            return playlist.getCoverArt()
+        return _get_cover_art(self._obj)
 
     @property
     def art_url(self) -> str | None:
-        # obj cannot be None now or we just return None
-        if self._obj is None:
-            return None
-        # we go case by case (replace with a dict maybe later on for cleaner code)
-        if isinstance(self._obj, Album):
-            album: Album = self._obj
-            return subsonic_util.build_cover_art_url(item_id=album.getCoverArt())
-        elif isinstance(self._obj, Artist):
-            artist: Artist = self._obj
-            return subsonic_util.build_cover_art_url(item_id=subsonic_util.get_artist_cover_art(artist=artist))
-        elif isinstance(self._obj, AlbumMetadata):
-            album_md: AlbumMetadata = self._obj
-            return subsonic_util.build_cover_art_url(item_id=album_md.album_cover_art)
-        elif isinstance(self._obj, ArtistMetadata):
-            artist_md: ArtistMetadata = self._obj
-            return subsonic_util.build_cover_art_url(item_id=artist_md.artist_cover_art)
-        elif isinstance(self._obj, Song):
-            song: Song = self._obj
-            return subsonic_util.build_cover_art_url(item_id=song.getCoverArt())
-        elif isinstance(self._obj, Playlist):
-            playlist: Playlist = self._obj
-            return subsonic_util.build_cover_art_url(item_id=playlist.getCoverArt())
+        # build_cover_art_url already returns None for an empty item_id
+        return subsonic_util.build_cover_art_url(item_id=self.obj_cover_art)
 
     @property
     def obj(self) -> Album | Artist | Song | Playlist | AlbumMetadata | ArtistMetadata | None:

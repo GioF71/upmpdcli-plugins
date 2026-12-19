@@ -19,10 +19,11 @@ import datetime
 import time
 from typing import Any, TypeVar
 
+import datetime_util
+
 import config
 import connector_provider
 import constants
-import datetime_util
 from msgproc_provider import msgproc
 from subsonic_connector.album_list import AlbumList
 from subsonic_connector.artist import Artist

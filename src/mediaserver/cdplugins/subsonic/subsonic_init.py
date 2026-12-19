@@ -24,6 +24,7 @@ import threading
 import time
 from typing import Any, NamedTuple
 
+import datetime_util
 import upmplgutils
 
 import album_util
@@ -31,7 +32,6 @@ import artist_from_album
 import config
 import connector_provider
 import constants
-import datetime_util
 import metadata_converter
 import persistence
 import subsonic_util
@@ -108,7 +108,11 @@ def subsonic_init():
     # display configuration
     curr: constants.ConfigParam
     for curr in sorted(constants.ConfigParam, key=lambda x: x.key):
-        msgproc.log(f"Config param [{curr.key}] -> [{config.get_config_param_as_str(curr, allow_non_str=True)}]")
+        v: str | None = config.get_config_param_as_str(curr, allow_non_str=True)
+        msgproc.log(f"Config param [{curr.key}] -> [{v}]")
+        # warn when a config parameter is set to a deprecated value
+        if curr.deprecated is not None and curr.deprecated(v):
+            msgproc.log(f"WARNING: config param [{curr.key}] has deprecated value [{v}]")
     init_success: bool = False
     try:
         cache_dir: str = upmplgutils.getcachedir(constants.PluginConstant.PLUGIN_NAME.value)

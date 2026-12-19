@@ -115,6 +115,6 @@ def neutral_select(
         sql_selector: SqlSelector,
         sql: str,
         parameters: tuple) -> list[Any]:
-    sql_selector(
+    return sql_selector(
         sql=sql,
         parameters=parameters)

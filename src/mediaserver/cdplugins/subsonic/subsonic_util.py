@@ -31,6 +31,7 @@ from enum import Enum
 from functools import cmp_to_key
 from typing import Any, NamedTuple
 
+import datetime_util
 import musicbrainzutils
 import requests
 import string_util
@@ -42,7 +43,6 @@ import cache_manager_provider
 import config
 import connector_provider
 import constants
-import datetime_util
 import mapping
 import persistence
 import request_cache
@@ -164,7 +164,7 @@ def build_album_properties(album: Album, album_metadata: AlbumMetadata | None = 
     title_track_count: str = f"{sm_title} [{album.getSongCount()} tracks]"
     res[AlbumPropertyKey.ALBUM_TITLE_TRACK_COUNT.property_key] = [title_track_count]
     # add album version
-    album_version: str | None = get_album_version(album=album)
+    album_version: str | None = album.getVersion()
     if album_version:
         res[AlbumPropertyKey.ALBUM_VERSION.property_key] = _split_album_version(album_version)
     # add album mb id
@@ -266,6 +266,8 @@ def build_album_properties_from_songs(
     if album_metadata is not None:
         grouping_list: list[str] = get_album_groupings(album=album, album_metadata=album_metadata)
         res[AlbumPropertyKey.GROUPINGS.property_key] = grouping_list
+    directory_count: int = len({os.path.dirname(x.getPath()) for x in song_list if x.getPath() is not None})
+    res[AlbumPropertyKey.ALBUM_DIRECTORY_COUNT.property_key] = [str(directory_count)]
     return res
 
 
@@ -1244,7 +1246,7 @@ def append_something_to_album_title(
         container_config: constants.ConfigParam,
         view_config: constants.ConfigParam,
         search_res_config: constants.ConfigParam) -> str:
-    if not something:
+    if something is None or len(something) == 0:
         return current_albumtitle
     album_title: str = current_albumtitle
     do_append: bool = False
@@ -1327,8 +1329,10 @@ def get_disc_titles_from_album(album: Album) -> list[DiscTitle]:
     disc_title_list: list[dict[str, Any]] | None = album.getItem().getByName(constants.ItemKey.DISC_TITLES.value, [])
     for dt in disc_title_list if disc_title_list else []:
         disc_n: int = dt[constants.DictKey.DISC.value] if constants.DictKey.DISC.value in dt else len(lst) + 1
-        disc_t: str = dt.get(constants.DictKey.TITLE.value, f"Disc {disc_n}")
-        disc_title: DiscTitle = DiscTitle(disc_n, disc_t)
+        raw_disc_title: str | None = dt.get(constants.DictKey.TITLE.value)
+        disc_t: str = raw_disc_title if raw_disc_title is not None else f"Disc {disc_n}"
+        has_title: bool = raw_disc_title is not None and len(raw_disc_title) > 0
+        disc_title: DiscTitle = DiscTitle(disc_n, disc_t, has_title)
         lst.append(disc_title)
     return lst
 
@@ -1359,7 +1363,7 @@ def append_cached_mb_id_to_artist_entry_name_if_allowed(entry_name: str, artist_
     return entry_name
 
 
-def append_mb_id_to_artist_entry_name_if_allowed(entry_name: str, artist_mb_id: str) -> str:
+def append_mb_id_to_artist_entry_name_if_allowed(entry_name: str, artist_mb_id: str | None) -> str:
     if artist_mb_id and config.get_config_param_as_bool(constants.ConfigParam.SHOW_ARTIST_MB_ID):
         as_ph: bool = config.get_config_param_as_bool(constants.ConfigParam.SHOW_ARTIST_MB_ID_AS_PLACEHOLDER)
         mb_val: str = ('mb' if as_ph else artist_mb_id)
@@ -1495,10 +1499,6 @@ def get_item_timestamp(
                     f"could not be converted due to [{type(ex)}] [{ex}]")
 
 
-def get_album_user_rating(album: Album) -> int | None:
-    return album.getItem().getByName(constants.ItemKey.USER_RATING.value) if album else None
-
-
 def get_artist_musicbrainz_id(artist: Artist) -> str | None:
     return artist.getItem().getByName(constants.ItemKey.MUSICBRAINZ_ID.value) if artist else None
 
@@ -1521,7 +1521,7 @@ def get_album_name(album: Album) -> str:
 
 def get_album_with_version(album: Album) -> str | None:
     title: str | None = get_album_name(album)
-    version: str | None = get_album_version(album)
+    version: str | None = album.getVersion()
     if title and version:
         return f"{title} ({version})"
     elif title:
@@ -1530,7 +1530,7 @@ def get_album_with_version(album: Album) -> str | None:
 
 
 def _get_album_clean_name(album: Album) -> str:
-    return _get_album_clean_name_raw(album_name=album.getName(), album_version=get_album_version(album))
+    return _get_album_clean_name_raw(album_name=album.getName(), album_version=album.getVersion())
 
 
 def _get_album_clean_name_raw(album_name: str, album_version: str | None) -> str:
@@ -1543,10 +1543,6 @@ def _get_album_clean_name_raw(album_name: str, album_version: str | None) -> str
     # \]|\) matches either ] or )
     pattern = rf"\s*[\[\(]{re.escape(album_version)}[\]\)]$| \s*- {re.escape(album_version)}$"
     return re.sub(pattern, "", album_name).strip()
-
-
-def get_album_version(album: Album) -> str | None:
-    return album.getItem().getByName(constants.ItemKey.VERSION.value) if album else None
 
 
 def get_album_genres(album: Album, album_metadata: AlbumMetadata | None = None) -> list[str]:
@@ -1752,7 +1748,7 @@ def _apply_match(
             if t is not None and len(t) > 0:
                 against.append(t)
         elif "album_version" == what:
-            v: str | None = get_album_version(album=album)
+            v: str | None = album.getVersion()
             if v is not None and len(v) > 0:
                 against.append(v)
         elif "album_label" == what:
@@ -1762,6 +1758,9 @@ def _apply_match(
             comment: str | None = album_metadata.album_comment
             if comment is not None and len(comment) > 0:
                 against.append(comment)
+        elif "album_path" == what and album_metadata is not None:
+            # album_path is a list of directories, each one evaluated independently
+            against.extend(mapping._as_str_list(album_metadata.album_path))
         for curr in against:
             if match_obj.evaluate(against=curr):
                 # execute action according to verb
@@ -2015,7 +2014,7 @@ def match_supported_image_type_by_content_type(content_type: str | None) -> cons
 _ITEM_ID_PATTERN: re.Pattern[str] = re.compile(r"[A-Za-z0-9_-]+")
 
 
-def __is_valid_item_id(item_id: str) -> bool:
+def _is_valid_item_id(item_id: str) -> bool:
     return _ITEM_ID_PATTERN.fullmatch(item_id) is not None
 
 
@@ -2023,17 +2022,19 @@ def build_cover_art_url(
         item_id: str | None,
         force_save: bool = False,
         force_final_url: bool = False) -> str | None:
+    def msgproc_log(msg: str):
+        msgproc.log(f"build_cover_art_url {msg}")
     if not item_id:
         return None
-    if not __is_valid_item_id(item_id):
-        msgproc.log(f"build_cover_art_url invalid item_id [{item_id!r}]")
+    if not _is_valid_item_id(item_id):
+        msgproc_log(f"invalid item_id [{item_id!r}]")
         return None
     start: float = time.time()
     if force_final_url or not config.get_config_param_as_bool(constants.ConfigParam.ENABLE_COVER_ART_INTERMEDIATE_URL):
-        cover_art_url: str | None = __build_cover_art_url(item_id=item_id, force_save=force_save)
+        cover_art_url: str | None = _build_cover_art_url(item_id=item_id, force_save=force_save)
         elapsed: float = time.time() - start
         if config.get_verbose_logging():
-            msgproc.log(f"build_cover_art_url for item_id [{item_id}] total elapsed [{elapsed:.3f}]")
+            msgproc_log(f"for item_id [{item_id}] total elapsed [{elapsed:.3f}]")
     else:
         # build intermediate cover art URL, this will go through trackuri to be resolved
         http_host_port = os.environ["UPMPD_HTTPHOSTPORT"]
@@ -2047,12 +2048,14 @@ def __validate_image_caching_enabled() -> bool:
             config.get_config_param_as_bool(constants.ConfigParam.ENABLE_IMAGE_CACHING))
 
 
-def __build_cover_art_url(item_id: str, force_save: bool = False) -> str | None:
+def _build_cover_art_url(item_id: str, force_save: bool = False) -> str | None:
+    def msgproc_log(msg: str):
+        msgproc.log(f"_build_cover_art_url {msg}")
     if not item_id or config.get_config_param_as_bool(constants.ConfigParam.DEFEAT_COVER_ART_URL):
         return None
     # defense in depth: item_id is used as a file name / glob pattern below
-    if not __is_valid_item_id(item_id):
-        msgproc.log(f"__build_cover_art_url invalid item_id [{item_id!r}]")
+    if not _is_valid_item_id(item_id):
+        msgproc_log(f"invalid item_id [{item_id!r}]")
         return None
     cover_art_url: str = connector_provider.get().buildCoverArtUrl(item_id=item_id)
     if not cover_art_url:
@@ -2061,13 +2064,13 @@ def __build_cover_art_url(item_id: str, force_save: bool = False) -> str | None:
     if (__validate_image_caching_enabled()):
         save_start: float = time.time()
         if verbose:
-            msgproc.log(f"__build_cover_art_url saving image for item_id [{item_id}] ...")
+            msgproc_log(f"saving image for item_id [{item_id}] ...")
         images_cached_dir: str = ensure_directory(
             config.getWebServerDocumentRoot(),
             config.get_webserver_path_images_cache())
         ensure_directory_elapsed: float = time.time() - save_start
         if verbose:
-            msgproc.log(f"__build_cover_art_url ensured directory [{images_cached_dir}] "
+            msgproc_log(f"ensured directory [{images_cached_dir}] "
                         f"exists in [{ensure_directory_elapsed:.3f}]")
         exists: bool = False
         matching_files: list[str] = []
@@ -2085,7 +2088,7 @@ def __build_cover_art_url(item_id: str, force_save: bool = False) -> str | None:
                 item_id_with_ext = os.path.basename(matching_files[0])
                 # remove other matching_files files ...
                 for to_remove in matching_files[1:]:
-                    msgproc.log(f"__build_cover_art_url removing spurious file [{to_remove}] ...")
+                    msgproc_log(f"removing spurious file [{to_remove}] ...")
                     os.remove(to_remove)
                 exists = True
         else:
@@ -2104,7 +2107,7 @@ def __build_cover_art_url(item_id: str, force_save: bool = False) -> str | None:
                     try:
                         os.remove(to_remove)
                     except Exception as ex:  # noqa: BLE001
-                        msgproc.log(f"__build_cover_art_url failed to remove [{to_remove}] due to [{type(ex)}] [{ex}]")
+                        msgproc_log(f"failed to remove [{to_remove}] due to [{type(ex)}] [{ex}]")
             try:
                 read_start: float = time.time()
                 response = requests.get(cover_art_url, headers=config.get_custom_headers())
@@ -2115,7 +2118,7 @@ def __build_cover_art_url(item_id: str, force_save: bool = False) -> str | None:
                 valid_file_type: bool = ct_match is not None
                 read_elapsed: float = time.time() - read_start
                 if verbose:
-                    msgproc.log(f"__build_cover_art_url reading [{item_id}] "
+                    msgproc_log(f"reading [{item_id}] "
                                 f"[{cover_art_url}] -> "
                                 f"content_type [{content_type}] "
                                 f"file_type [{file_type}] "
@@ -2141,13 +2144,13 @@ def __build_cover_art_url(item_id: str, force_save: bool = False) -> str | None:
                             handler.write(img_data)
                         serve_local = True
             except Exception as ex:  # noqa: BLE001
-                msgproc.log(f"__build_cover_art_url could not save file [{cached_file_path}] due to [{type(ex)}] [{ex}]")
+                msgproc_log(f"could not save file [{cached_file_path}] due to [{type(ex)}] [{ex}]")
         # can we serve the local file?
         if serve_local:
             cached_image_url: str | None = __build_image_path_as_list(item_id_with_ext=item_id_with_ext) if item_id_with_ext else None
             save_elapsed: float = time.time() - save_start
             if verbose:
-                msgproc.log(f"__build_cover_art_url serving cached [{cached_image_url}] "
+                msgproc_log(f"serving cached [{cached_image_url}] "
                             f"for item_id [{item_id}] "
                             f"in [{save_elapsed:.3f}]")
             return cached_image_url
@@ -2262,6 +2265,7 @@ def get_song_artists_by_type(
 
 def get_song_contributors(song: Song, include_song_artist: bool = False) -> list[SongContributor]:
     res: list[SongContributor] = []
+    artist_id_role_subrole_set: set[tuple[str, str, str]] = set()
     if include_song_artist:
         # add artist ifself as a contributor
         song_artist_id: str | None = song.getArtistId()
@@ -2284,22 +2288,56 @@ def get_song_contributors(song: Song, include_song_artist: bool = False) -> list
         artist_name: str | None = artist[constants.DictKey.NAME.value] if artist and constants.DictKey.NAME.value in artist else None
         if not role or not artist_id or not artist_name:
             continue
-        # create structure
-        res.append(SongContributor(
-            song_id=song.getId(),
-            role=role,
-            sub_role=sub_role,
-            artist_id=artist_id,
-            artist_name=artist_name))
+        # avoid duplications
+        if not (artist_id, role, sub_role if sub_role else "") in artist_id_role_subrole_set:
+            # keep track
+            artist_id_role_subrole_set.add((artist_id, role, sub_role if sub_role else ""))
+            # create structure
+            res.append(SongContributor(
+                song_id=song.getId(),
+                role=role,
+                sub_role=sub_role,
+                artist_id=artist_id,
+                artist_name=artist_name))
     return res
 
 
-def set_artist_metadata_by_artist_id(artist_id: str, target: dict):
+class ArtistDisplayData(NamedTuple):
+    artist_metadata: ArtistMetadata | None
+    genre_list: list[str]
+
+
+def load_artist_display_data(artist_id_list: list[str]) -> dict[str, ArtistDisplayData]:
+    # dedupe while preserving order and drop empty ids
+    unique_artist_id_list: list[str] = [x for x in dict.fromkeys(artist_id_list) if x]
+    res: dict[str, ArtistDisplayData] = {}
+    if not unique_artist_id_list:
+        return res
+    artist_metadata_dict: dict[str, ArtistMetadata] = persistence.get_artist_metadata_dict(
+        artist_id_list=unique_artist_id_list)
+    genre_list_dict: dict[str, list[str]] = persistence.get_genre_list_by_artist_id_dict(
+        artist_id_list=unique_artist_id_list)
+    artist_id: str
+    for artist_id in unique_artist_id_list:
+        res[artist_id] = ArtistDisplayData(
+            artist_metadata=artist_metadata_dict.get(artist_id),
+            genre_list=genre_list_dict.get(artist_id, []))
+    return res
+
+
+def set_artist_metadata_by_artist_id(
+        artist_id: str,
+        target: dict,
+        artist_display_data: ArtistDisplayData | None = None):
+    verbose: bool = config.get_verbose_logging()
     upnp_util.set_upmpd_meta(
         upmpdmeta.UpMpdMeta.ARTIST_ID,
         artist_id,
         target)
-    artist_metadata: persistence.ArtistMetadata | None = persistence.get_artist_metadata(artist_id=artist_id)
+    artist_metadata: persistence.ArtistMetadata | None = (
+        artist_display_data.artist_metadata
+        if artist_display_data is not None
+        else persistence.get_artist_metadata(artist_id=artist_id))
     if artist_metadata is not None:
         # this would only replicate the artist title
         # remove the following snippet when confirmed
@@ -2322,8 +2360,12 @@ def set_artist_metadata_by_artist_id(artist_id: str, target: dict):
             name_key_to_display(artist_metadata.artist_media_type),
             target)
     # genres?
-    genre_list: list[str] = persistence.get_genre_list_by_artist_id(artist_id=artist_id)
-    msgproc.log(f"set_artist_metadata_by_artist_id [{artist_id}] -> [{genre_list}]")
+    genre_list: list[str] = (
+        artist_display_data.genre_list
+        if artist_display_data is not None
+        else persistence.get_genre_list_by_artist_id(artist_id=artist_id))
+    if verbose:
+        msgproc.log(f"set_artist_metadata_by_artist_id [{artist_id}] -> [{genre_list}]")
     genre_list.sort()
     genres_display_value: str = join_with_comma(genre_list)
     upnp_util.set_upnp_meta(
@@ -2347,10 +2389,11 @@ def set_artist_metadata(artist: Artist | ArtistListItem, target: dict):
     if artist is None:
         return
     is_artist: bool = isinstance(artist, Artist)
-    upnp_util.set_upnp_meta(
-        constants.UpnpMeta.ARTIST,
-        artist.getName(),
-        target)
+    # the following causes the artist to be repeated
+    #upnp_util.set_upnp_meta(
+    #    constants.UpnpMeta.ARTIST,
+    #    artist.getName(),
+    #    target)
     upnp_util.set_upmpd_meta(
         upmpdmeta.UpMpdMeta.ARTIST_ID,
         artist.getId(),
@@ -2414,14 +2457,43 @@ def set_featured(obj: Any | None, target: dict[str, Any]):
             target=target)
 
 
+def set_featured_artist(artist_name: str, target: dict[str, Any]):
+    upnp_util.set_upmpd_meta(
+        metadata_name=upmpdmeta.UpMpdMeta.FEATURED_ARTIST,
+        metadata_value=artist_name,
+        target=target)
+
+
+class _KnownRoleMatch(NamedTuple):
+    role: str
+    metadata: upmpdmeta.UpMpdMeta
+
+
+class _KnownRoles(Enum):
+    ARTIST = _KnownRoleMatch("artist", upmpdmeta.UpMpdMeta.TRACK_ARTIST)
+    ALBUM_ARTIST = _KnownRoleMatch("albumartist", upmpdmeta.UpMpdMeta.TRACK_ALBUM_ARTIST)
+    COMPOSER = _KnownRoleMatch("composer", upmpdmeta.UpMpdMeta.TRACK_COMPOSER)
+    PERFORMER = _KnownRoleMatch("performer", upmpdmeta.UpMpdMeta.TRACK_PERFORMER)
+    PRODUCER = _KnownRoleMatch("producer", upmpdmeta.UpMpdMeta.TRACK_PRODUCER)
+    LYRICIST = _KnownRoleMatch("lyricist", upmpdmeta.UpMpdMeta.TRACK_LYRICIST)
+    ARRANGER = _KnownRoleMatch("arranger", upmpdmeta.UpMpdMeta.TRACK_ARRANGER)
+    CONDUCTOR = _KnownRoleMatch("conductor", upmpdmeta.UpMpdMeta.TRACK_CONDUCTOR)
+    MIXER = _KnownRoleMatch("mixer", upmpdmeta.UpMpdMeta.TRACK_MIXER)
+    REMIXER = _KnownRoleMatch("remixer", upmpdmeta.UpMpdMeta.TRACK_REMIXER)
+
 
 def set_song_metadata(
         song: Song,
         target: dict,
         album_metadata: AlbumMetadata | None = None):
     verbose: bool = config.get_verbose_logging()
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_ID, song.getId(), target)
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_ID, song.getAlbumId(), target)
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ARTIST_ID, song.getArtistId(), target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_ARTIST, join_with_comma(__get_song_album_artist_id_list(song)), target)
-    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_TITLE, song.getAlbum(), target)
+    # the following results in duplicate information for the album title
+    # upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_TITLE, song.getAlbum(), target)
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_MUSICBRAINZ_ID, get_song_musicbrainz_id(song=song), target)
     joined_genres: str = join_with_comma(song.getGenres())
     upnp_util.set_upnp_meta(constants.UpnpMeta.GENRE, joined_genres, target)
     joined_moods: str = join_with_comma(get_song_moods(song))
@@ -2464,6 +2536,7 @@ def set_song_metadata(
         display_mode=constants.ExplicitDisplayMode.LONG)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_EXPLICIT_STATUS, explicit_status, target)
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_COMMENT, get_song_comment(song=song), target)
+    upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.TRACK_PATH, song.getPath(), target)
     if verbose:
         msgproc.log(f"track [{song.getId()}] "
                     f"album rg [{rg.album_gain if rg else None}] "
@@ -2477,6 +2550,56 @@ def set_song_metadata(
             upmpdmeta.UpMpdMeta.TRACK_GAIN,
             str(rg.track_gain) if rg.track_gain else '',
             target)
+    # contributors
+    contributor_list: list[SongContributor] = get_song_contributors(song=song)
+    # avoid subroles
+    if not config.get_config_param_as_bool(constants.ConfigParam.METADATA_USE_CONTRIBUTOR_SUBROLE):
+        contributor_list = _get_song_contributors_without_subrole(contributor_list=contributor_list)
+    # set contributors
+    for know_role in _KnownRoles:
+        role_values: str = ", ".join([_get_song_contributor_display_value(x) for x in contributor_list if x.role == know_role.value.role])
+        upnp_util.set_upmpd_meta(
+            know_role.value.metadata,
+            role_values,
+            target)
+
+
+def _get_song_contributors_without_subrole(contributor_list: list[SongContributor]) -> list[SongContributor]:
+    by_id_and_role: set[tuple[str, str]] = set()
+    res: list[SongContributor] = []
+    for contributor in contributor_list:
+        if (contributor.artist_id, contributor.role) not in by_id_and_role:
+            by_id_and_role.add((contributor.artist_id, contributor.role))
+            res.append(SongContributor(
+                song_id=contributor.song_id,
+                role=contributor.role,
+                artist_id=contributor.artist_id,
+                artist_name=contributor.artist_name,
+                sub_role=None))
+    return res
+
+
+def _get_song_contributor_display_value(contributor: SongContributor) -> str:
+    if contributor.sub_role:
+        return f"{contributor.artist_name} ({contributor.sub_role})"
+    else:
+        return contributor.artist_name
+
+
+def _reduce_path_list(path_list: list[str]) -> list[str]:
+    # reduce to single path possibly
+    if path_list is None or len(path_list) < 2:
+        return path_list
+    try:
+        common_path: str = os.path.commonpath(path_list)
+    except ValueError:
+        # e.g. mixed absolute and relative paths: cannot compute a common path
+        return path_list
+    # an empty common path means the paths have nothing in common, so keep
+    # the original list
+    if not common_path:
+        return path_list
+    return [common_path]
 
 
 def set_album_metadata(
@@ -2537,17 +2660,22 @@ def set_album_metadata(
         target)
     is_compilation: str = "yes" if album_metadata.get_value(AlbumMetadataModel.ALBUM_IS_COMPILATION) == 1 else "no"
     upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.IS_COMPILATION, is_compilation, target)
-    if config.get_config_param_as_bool(constants.ConfigParam.SHOW_META_ALBUM_PATH):
-        # album path.
-        album_path_list: list[str] = album_metadata.album_path
-        if config.get_config_param_as_bool(constants.ConfigParam.SHOW_ALBUM_PATHS_IN_LOG):
+    # album path.
+    album_path_list: list[str] = album_metadata.album_path
+    if album_path_list is None or len(album_path_list) == 0:
+        album_path_list = ["<unknown>"]
+    else:
+        album_path_list = _reduce_path_list(album_path_list)
+    truncated_album_path: _MaybeTruncatedAlbumPath | None = _maybe_truncate_album_path(album_path_list=album_path_list)
+    if config.get_config_param_as_bool(constants.ConfigParam.SHOW_ALBUM_PATHS_IN_LOG):
+        if truncated_album_path is not None and truncated_album_path.truncated:
+            msgproc.log(f"set_album_metadata album_id: [{album_metadata.album_id}] Path before possible truncation: "
+                        f"[{len(album_path_list)}] [{album_path_list}] -> [{truncated_album_path.truncated_path}]")
+        else:
             msgproc.log(f"set_album_metadata album_id: [{album_metadata.album_id}] Path before possible truncation: "
                         f"[{len(album_path_list)}] [{album_path_list}]")
-        path_str: str = f"[{']['.join(album_path_list)}]"
-        # don't show more than ...
-        if path_str and len(path_str) > constants.MetadataMaxLength.ALBUM_PATH.value:
-            path_str = f"<TRUNCATED> ({path_str[0:constants.MetadataMaxLength.ALBUM_PATH.value]})"
-        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_PATH, path_str, target)
+    if config.get_config_param_as_bool(constants.ConfigParam.SHOW_META_ALBUM_PATH):
+        upnp_util.set_upmpd_meta(upmpdmeta.UpMpdMeta.ALBUM_PATH, truncated_album_path.truncated_path if truncated_album_path else None, target)
     album_genre_list: list[str] = album_metadata.album_genre_list
     if album_genre_list:
         upnp_util.set_upnp_meta(constants.UpnpMeta.GENRE, ", ".join(sorted(set(album_genre_list))), target)
@@ -2719,3 +2847,52 @@ def choose_best_track_by_format(song_list: list[Song]) -> Song | None:
         length = song.getDuration() or 0
         return (is_lossless, bit_depth, sample_rate, bitrate, length)
     return max(song_list, key=sort_key)
+
+
+class _MaybeTruncatedAlbumPath(NamedTuple):
+    original_path_list: list[str] | None
+    truncated_path: str | None
+    truncated: bool
+
+
+def _maybe_truncate_album_path(album_path_list: list[str] | None) -> _MaybeTruncatedAlbumPath | None:
+    path_list: list[str] = [x for x in dict.fromkeys(album_path_list or []) if x]
+    if not path_list:
+        return None
+    max_len: int = constants.MetadataMaxLength.ALBUM_PATH.value
+    parts: list[str] = [f"[{x}]" for x in path_list]
+    full: str = "".join(parts)
+    if len(full) <= max_len:
+        return _MaybeTruncatedAlbumPath(
+            original_path_list=album_path_list,
+            truncated_path=full,
+            truncated=False)
+    # truncated output: keep the trailing directories (the album leaf is the
+    # most significant part) and drop leading ones until it fits
+    marker: str = "<TRUNCATED> "
+    budget: int = max_len - len(marker)
+    if budget <= 2:
+        return None
+    selected: list[str] = []
+    used: int = 0
+    part: str
+    for part in reversed(parts):
+        if (used + len(part)) > budget:
+            break
+        selected.insert(0, part)
+        used += len(part)
+    if selected:
+        return _MaybeTruncatedAlbumPath(
+            original_path_list=album_path_list,
+            truncated_path=f"{marker}{''.join(selected)}",
+            truncated=True)
+    # a single directory does not fit: keep the tail, preferably from a
+    # component boundary so we don't show half a directory name
+    tail: str = path_list[-1][-(budget - 2):]
+    slash_index: int = tail.find("/")
+    if 0 <= slash_index < (len(tail) - 1):
+        tail = tail[slash_index + 1:]
+    return _MaybeTruncatedAlbumPath(
+        original_path_list=album_path_list,
+        truncated_path=f"{marker}[{tail}]",
+        truncated=True)

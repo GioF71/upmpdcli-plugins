@@ -18,6 +18,7 @@ import datetime
 from typing import Any
 
 import datetime_util
+
 from metadata import Metadata
 from metadata_model import ArtistMetadataModel
 

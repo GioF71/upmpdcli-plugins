@@ -71,33 +71,31 @@ def _as_str_list(value: Any) -> list[str]:
 @dataclass
 class Match:
     what: list[str]
-    value: str
+    value: list[str]
     match_mode_list: list[MatchMode] = field(default_factory=lambda: [MatchMode.CONTAINS])
     case_sensitive: bool = False
 
     def evaluate(self, against: str) -> bool:
         if not against or len(against) == 0:
             return False
-        match_value: str = self.value
-        match_against: str = against
-        match_mode_list: list[MatchMode] = self.match_mode_list
-        # match_value must be set
-        if match_value and len(match_value.strip()) > 0:
-            # lowercase if needed
-            if not self.case_sensitive:
-                match_value = match_value.strip().lower()
-                match_against = match_against.strip().lower()
+        match_against: str = against if self.case_sensitive else against.strip().lower()
+        match_value: str
+        for raw_value in self.value:
+            # match_value must be set
+            match_value = raw_value if self.case_sensitive else raw_value.strip().lower()
+            if not match_value:
+                continue
             # apply criteria
-            if ((MatchMode.STARTS_WITH in match_mode_list and match_against.startswith(match_value))
-                or (MatchMode.ENDS_WITH in match_mode_list and match_against.endswith(match_value))
-                or (MatchMode.CONTAINS in match_mode_list and match_value in match_against)
-                or (MatchMode.STARTS_WITH_NOT_EQUAL in match_mode_list and (match_against.startswith(match_value) and match_against != match_value))
-                or (MatchMode.ENDS_WITH_NOT_EQUAL in match_mode_list and (match_against.endswith(match_value) and match_against != match_value))
-                or (MatchMode.CONTAINS_NOT_EQUAL in match_mode_list and (match_value in match_against and match_against != match_value))):
+            if ((MatchMode.STARTS_WITH in self.match_mode_list and match_against.startswith(match_value))
+                or (MatchMode.ENDS_WITH in self.match_mode_list and match_against.endswith(match_value))
+                or (MatchMode.CONTAINS in self.match_mode_list and match_value in match_against)
+                or (MatchMode.STARTS_WITH_NOT_EQUAL in self.match_mode_list and (match_against.startswith(match_value) and match_against != match_value))
+                or (MatchMode.ENDS_WITH_NOT_EQUAL in self.match_mode_list and (match_against.endswith(match_value) and match_against != match_value))
+                or (MatchMode.CONTAINS_NOT_EQUAL in self.match_mode_list and (match_value in match_against and match_against != match_value))):
                 # matches!
                 return True
             # word set?
-            if MatchMode.CONTAINS_AS_WORD_SET in match_mode_list and _matches_whole_phrase(
+            if MatchMode.CONTAINS_AS_WORD_SET in self.match_mode_list and _matches_whole_phrase(
                     target=match_against,
                     search_term=match_value,
                     case_sensitive=self.case_sensitive):
@@ -116,26 +114,11 @@ def to_match(mapping_dict: dict[str, Any]) -> Match | None:
     # return none if invalid
     if not isinstance(mapping_dict, dict):
         return None
-    what_raw: Any | None = mapping_dict.get("what", None)
-    if what_raw is None:
-        return None
-    # what can be a string or a list of strings
-    what: list[str] = []
-    if isinstance(what_raw, str):
-        if len(what_raw) > 0:
-            what.append(what_raw)
-    elif isinstance(what_raw, list):
-        # it's a list, let's get those strings
-        w: Any
-        for w in what_raw:
-            if isinstance(w, str) and len(w) > 0:
-                what.append(w)
+    what: list[str] = _as_str_list(mapping_dict.get("what", None))
     if len(what) == 0:
         return None
-    value_raw: Any = mapping_dict.get("value", "")
-    if not isinstance(value_raw, str):
-        return None
-    value: str = value_raw.strip()
+    # value can be a string or a list of strings
+    value: list[str] = _as_str_list(mapping_dict.get("value", None))
     if len(value) == 0:
         return None
     match_mode_raw: Any = mapping_dict.get("match_mode", None)

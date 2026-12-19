@@ -23,6 +23,7 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Any, NamedTuple
 
+import datetime_util
 import sqlhelper
 import sqlite3util
 import upmplgutils
@@ -41,7 +42,6 @@ from keyvaluecaching import build_create_v1_sql as build_create_cache_v1_sql
 
 import config
 import constants
-import datetime_util
 import metadata_converter
 import text_util
 from album_metadata import AlbumMetadata
@@ -508,34 +508,11 @@ def get_random_cover_art_by_artist_id(artist_id: str, connection: sqlite3.Connec
     return art_list
 
 
-class ArtistEntry:
-
-    def __init__(
-            self,
-            artist_id: str,
-            artist_name: str,
-            artist_sort_name: str,
-            artist_cover_art: str):
-        self.__artist_id: str = artist_id
-        self.__artist_name: str = artist_name
-        self.__artist_sort_name: str = artist_sort_name
-        self.__artist_cover_art: str = artist_cover_art
-
-    @property
-    def artist_id(self) -> str:
-        return self.__artist_id
-
-    @property
-    def artist_name(self) -> str:
-        return self.__artist_name
-
-    @property
-    def artist_sort_name(self) -> str:
-        return self.__artist_sort_name
-
-    @property
-    def artist_cover_art(self) -> str:
-        return self.__artist_cover_art
+class ArtistEntry(NamedTuple):
+    artist_id: str
+    artist_name: str
+    artist_sort_name: str
+    artist_cover_art: str
 
 
 class ArtistRoleEntry(NamedTuple):
@@ -549,7 +526,7 @@ class ArtistRoleInitialEntry(NamedTuple):
     artist_role: str
     artist_initial: str
     random_artist_id: str
-    random_artist_name: str
+    random_artist_sort_name: str
     random_artist_cover_art: str | None
 
 
@@ -643,13 +620,13 @@ def get_artist_role_initials(artist_role: str, connection: sqlite3.Connection | 
     for row in rows if rows else []:
         artist_initial: str = row[0]
         artist_id: str = row[1]
-        artist_name: str = row[2]
+        artist_sort_name: str = row[2]
         artist_cover_art: str = row[3]
         entry: ArtistRoleInitialEntry = ArtistRoleInitialEntry(
             artist_role=artist_role,
             artist_initial=artist_initial,
             random_artist_id=artist_id,
-            random_artist_name=artist_name,
+            random_artist_sort_name=artist_sort_name,
             random_artist_cover_art=artist_cover_art)
         res.append(entry)
     if connection is None:
@@ -731,6 +708,31 @@ def get_artist_id_list_by_display_name(
         artist_id: str = row[0]
         if artist_id is not None and len(artist_id) > 0 and artist_id not in res:
             res.append(artist_id)
+    if connection is None:
+        the_connection.close()
+    return res
+
+
+def get_random_albums_with_cover_art(
+        album_count: int,
+        connection: sqlite3.Connection | None = None) -> list[AlbumMetadata]:
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    column_list_names: list[str] = __album_metadata_model_all_column_names
+    column_list_names_joined = ", ".join(column_list_names)
+    sql_direct: str = f"""
+        SELECT {column_list_names_joined}
+            FROM {TableName.ALBUM_METADATA_V1.value}
+            WHERE {AlbumMetadataModel.ALBUM_COVER_ART.column_name.value} IS NOT NULL
+            ORDER BY RANDOM()
+            LIMIT ?
+    """
+    rows: list[Any] = __get_sqlite3_selector(connection=the_connection)(
+        sql=sql_direct,
+        parameters=((album_count,)))
+    res: list[AlbumMetadata] = []
+    for row in rows if rows else []:
+        album_metadata: AlbumMetadata = __album_metadata_by_row(row=row)
+        res.append(album_metadata)
     if connection is None:
         the_connection.close()
     return res
@@ -951,52 +953,96 @@ def get_cover_art_list_by_artist_id_list(
 def get_genre_list_by_artist_id(
         artist_id: str,
         connection: sqlite3.Connection | None = None) -> list[str]:
+    return get_genre_list_by_artist_id_dict(
+        artist_id_list=[artist_id],
+        connection=connection).get(artist_id, [])
+
+
+def get_genre_list_by_artist_id_dict(
+        artist_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    res: dict[str, list[str]] = {x: [] for x in artist_id_list} if artist_id_list else {}
+    if not res:
+        return res
     the_connection: sqlite3.Connection = get_working_connection(connection)
-    genre_list: list[str] = []
+    # Each artist id is repeated in five union branches: keep the number of bound
+    # parameters well below the sqlite limit by working on chunks.
+    chunk_size: int = 100
+    start: int
+    for start in range(0, len(artist_id_list), chunk_size):
+        __load_genre_list_by_artist_id_chunk(
+            artist_id_list=artist_id_list[start:start + chunk_size],
+            res=res,
+            connection=the_connection)
+    if connection is None:
+        the_connection.close()
+    return res
+
+
+def __load_genre_list_by_artist_id_chunk(
+        artist_id_list: list[str],
+        res: dict[str, list[str]],
+        connection: sqlite3.Connection):
+    qmark_list: str = __create_qmark_list(len(artist_id_list))
+    # albums related to the artist directly (album artist) or through its songs
+    # (song artist, song album artist, song contributor)
+    sql_album_id_list: str = f"""
+        SELECT {ColumnName.ARTIST_ID.value} AS artist_id, {ColumnName.ALBUM_ID.value} AS album_id
+            FROM {TableName.ALBUM_ARTIST_V1.value}
+            WHERE {ColumnName.ARTIST_ID.value} IN ({qmark_list})
+        UNION ALL
+        SELECT {ColumnName.ALBUM_ARTIST_ID.value} AS artist_id, {ColumnName.ALBUM_ID.value} AS album_id
+            FROM {TableName.ALBUM_METADATA_V1.value}
+            WHERE {ColumnName.ALBUM_ARTIST_ID.value} IN ({qmark_list})
+        UNION ALL
+        SELECT sav.{SongArtistMetaModel.SONG_ARTIST_ID.column_name.value} AS artist_id,
+               sm.{SongMetadataModel.SONG_ALBUM_ID.column_name.value} AS album_id
+            FROM {TableName.SONG_ARTIST_V1.value} sav
+            JOIN {TableName.SONG_METADATA_V1.value} sm
+                ON sav.{SongArtistMetaModel.SONG_ID.column_name.value} = sm.{SongMetadataModel.SONG_ID.column_name.value}
+            WHERE sav.{SongArtistMetaModel.SONG_ARTIST_ID.column_name.value} IN ({qmark_list})
+        UNION ALL
+        SELECT sav.{SongAlbumArtistMetaModel.SONG_ALBUM_ARTIST_ID.column_name.value} AS artist_id,
+               sm.{SongMetadataModel.SONG_ALBUM_ID.column_name.value} AS album_id
+            FROM {TableName.SONG_ALBUM_ARTIST_V1.value} sav
+            JOIN {TableName.SONG_METADATA_V1.value} sm
+                ON sav.{SongAlbumArtistMetaModel.SONG_ID.column_name.value} = sm.{SongMetadataModel.SONG_ID.column_name.value}
+            WHERE sav.{SongAlbumArtistMetaModel.SONG_ALBUM_ARTIST_ID.column_name.value} IN ({qmark_list})
+        UNION ALL
+        SELECT sav.{SongContributorMetaModel.SONG_ARTIST_ID.column_name.value} AS artist_id,
+               sm.{SongMetadataModel.SONG_ALBUM_ID.column_name.value} AS album_id
+            FROM {TableName.SONG_CONTRIBUTOR_V1.value} sav
+            JOIN {TableName.SONG_METADATA_V1.value} sm
+                ON sav.{SongContributorMetaModel.SONG_ID.column_name.value} = sm.{SongMetadataModel.SONG_ID.column_name.value}
+            WHERE sav.{SongContributorMetaModel.SONG_ARTIST_ID.column_name.value} IN ({qmark_list})
+    """
+    sql_parameters: tuple[str, ...] = tuple(artist_id_list * 5)
     # use album metadata
     sql_meta: str = f"""
-        SELECT DISTINCT({ColumnName.ALBUM_GENRE_LIST.value})
-            FROM {TableName.ALBUM_METADATA_V1.value}
-            WHERE {ColumnName.ALBUM_ID.value} IN (
-                SELECT DISTINCT {ColumnName.ALBUM_ID.value} FROM (
-                    SELECT {ColumnName.ALBUM_ID.value}
-                        FROM {TableName.ALBUM_ARTIST_V1.value}
-                        WHERE {ColumnName.ARTIST_ID.value} = ?
-                    UNION ALL
-                    SELECT {ColumnName.ALBUM_ID.value}
-                        FROM {TableName.ALBUM_METADATA_V1.value}
-                        WHERE {ColumnName.ALBUM_ARTIST_ID.value} = ?))
+        SELECT DISTINCT aa.artist_id, am.{ColumnName.ALBUM_GENRE_LIST.value}
+            FROM ({sql_album_id_list}) aa
+            JOIN {TableName.ALBUM_METADATA_V1.value} am
+                ON aa.album_id = am.{ColumnName.ALBUM_ID.value}
     """
-    rows: list[Any] = __get_sqlite3_selector(connection=the_connection)(sql=sql_meta, parameters=(artist_id, artist_id))
-    # Any?
+    rows: list[Any] = __get_sqlite3_selector(connection=connection)(sql=sql_meta, parameters=sql_parameters)
     for row in rows if rows else []:
-        g_list: list[str] = text_util.text_to_str_list(raw_value=row[0])
+        genre_list: list[str] = res.setdefault(row[0], [])
+        g_list: list[str] = text_util.text_to_str_list(raw_value=row[1])
         for genre in g_list:
             if genre is not None and len(genre) > 0 and genre not in genre_list:
                 genre_list.append(genre)
     sql_genre: str = f"""
-        SELECT DISTINCT(album_genre)
-            FROM {TableName.ALBUM_GENRE_V1.value}
-            WHERE {ColumnName.ALBUM_ID.value} in (
-                SELECT DISTINCT {ColumnName.ALBUM_ID.value}
-                    FROM (
-                        SELECT {ColumnName.ALBUM_ID.value}
-                            FROM {TableName.ALBUM_ARTIST_V1.value}
-                            WHERE {ColumnName.ARTIST_ID.value} = ?
-                        UNION ALL
-                        SELECT {ColumnName.ALBUM_ID.value}
-                        from {TableName.ALBUM_METADATA_V1.value}
-                        WHERE {ColumnName.ALBUM_ARTIST_ID.value} = ?))
+        SELECT DISTINCT aa.artist_id, ag.{ColumnName.ALBUM_GENRE.value}
+            FROM ({sql_album_id_list}) aa
+            JOIN {TableName.ALBUM_GENRE_V1.value} ag
+                ON aa.album_id = ag.{ColumnName.ALBUM_ID.value}
     """
-    rows = __get_sqlite3_selector(connection=the_connection)(sql=sql_genre, parameters=(artist_id, artist_id))
-    # Any?
+    rows = __get_sqlite3_selector(connection=connection)(sql=sql_genre, parameters=sql_parameters)
     for row in rows if rows else []:
-        genre: str = row[0]
+        genre_list = res.setdefault(row[0], [])
+        genre: str = row[1]
         if genre is not None and len(genre) > 0 and genre not in genre_list:
             genre_list.append(genre)
-    if connection is None:
-        the_connection.close()
-    return genre_list
 
 
 def get_oldest_metadata(
@@ -1147,9 +1193,9 @@ def find_artist_metadata_by_name(
 def get_kv_item(
         partition: str,
         key: str,
-        connection: sqlite3.Connection | None = None) -> KeyValueItem:
+        connection: sqlite3.Connection | None = None) -> KeyValueItem | None:
     the_connection: sqlite3.Connection = get_working_connection(provided=connection)
-    res: KeyValueItem = get_key_value_item(
+    res: KeyValueItem | None = get_key_value_item(
         partition=partition,
         key=key,
         kv_loader=lambda partition, key: __load_key_value_item(
@@ -1402,9 +1448,9 @@ def __update_kv_item(
 def __load_key_value_item(
         partition: str,
         key: str,
-        connection: sqlite3.Connection | None = None) -> KeyValueItem:
+        connection: sqlite3.Connection | None = None) -> KeyValueItem | None:
     the_connection: sqlite3.Connection = get_working_connection(connection)
-    res: KeyValueItem = load_kv_item_v1(
+    res: KeyValueItem | None = load_kv_item_v1(
         sql_selector=__get_sqlite3_selector(connection),
         partition=partition,
         key=key)
@@ -3565,6 +3611,15 @@ def __store_db_version(version: str):
     msgproc.log(f"Db version correctly set to [{version}]")
 
 
+def do_migration_78():
+    __do_create_table(
+        table_name=TableName.SONG_METADATA_V1.value,
+        sql=__get_sql_alter_table_add_column(
+            table_name=TableName.SONG_METADATA_V1,
+            column_name=SongMetadataModel.SONG_DIRECTORY.column_name,
+            column_type="TEXT"))
+
+
 def do_migration_77():
     # Replace the (key, value) index with a covering (key, value, album_id) one.
     # The old index does not contain album_id, so queries that scan it in
@@ -4740,19 +4795,24 @@ def __init():
                             f"adding {AlbumMetadataModel.ALBUM_COMMENT.column_name.value}"),
             migration_function=do_migration_74),
         __create_migration(
-                    applies_on=75,
-                    migration_name=(f"Altering table {TableName.ALBUM_METADATA_V1.value} "
-                                    f"adding {AlbumMetadataModel.ALBUM_GROUPING.column_name.value}"),
-                    migration_function=do_migration_75),
+            applies_on=75,
+            migration_name=(f"Altering table {TableName.ALBUM_METADATA_V1.value} "
+                            f"adding {AlbumMetadataModel.ALBUM_GROUPING.column_name.value}"),
+            migration_function=do_migration_75),
         __create_migration(
-                    applies_on=76,
-                    migration_name=("Purge id cache due to changes in ItemIdentifierKey"),
-                    migration_function=do_migration_76),
+            applies_on=76,
+            migration_name=("Purge id cache due to changes in ItemIdentifierKey"),
+            migration_function=do_migration_76),
         __create_migration(
-                    applies_on=77,
-                    migration_name=(f"Making index on {TableName.ALBUM_PROPERTY_V1.value} "
-                                    f"covering {AlbumPropertyMetaModel.ALBUM_ID.column_name.value}"),
-                    migration_function=do_migration_77)]
+            applies_on=77,
+            migration_name=(f"Making index on {TableName.ALBUM_PROPERTY_V1.value} "
+                            f"covering {AlbumPropertyMetaModel.ALBUM_ID.column_name.value}"),
+            migration_function=do_migration_77),
+        __create_migration(
+                applies_on=78,
+                migration_name=(f"Altering table {TableName.SONG_METADATA_V1.value} "
+                                f"adding {SongMetadataModel.SONG_DIRECTORY.column_name.value}"),
+                migration_function=do_migration_78)]
     current_migration: Migration
     migration_counter: int
     for migration_counter, current_migration in enumerate(migrations):

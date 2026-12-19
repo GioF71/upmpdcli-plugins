@@ -15,19 +15,14 @@
 
 from collections.abc import Callable
 from enum import Enum
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 
 from artist_metadata import ArtistMetadata
 from search_util import simplify
 
 
-class _SearchResultRank:
-    def __init__(self, rank_value: int):
-        self.__rank_value: int = rank_value
-
-    @property
-    def rank_value(self) -> int:
-        return self.__rank_value
+class _SearchResultRank(NamedTuple):
+    rank_value: int
 
 
 class SearchResultRank(Enum):

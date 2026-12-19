@@ -10,7 +10,7 @@ class SimilarArtist:
         return self.__item
 
     def getId(self) -> str:
-        return self.__item.getByName("id")
+        return self.__item.getMandatoryByName("id")
 
     def getName(self) -> str:
-        return self.__item.getByName("name")
+        return self.__item.getMandatoryByName("name")

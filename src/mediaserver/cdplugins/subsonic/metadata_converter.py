@@ -18,9 +18,10 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+import datetime_util
+
 import album_util
 import audio_codec
-import datetime_util
 import subsonic_util
 from album_metadata import AlbumMetadata
 from album_property_key import AlbumPropertyKey
@@ -213,7 +214,7 @@ def build_album_metadata(
         updated_metadata.set_value(
             AlbumMetadataModel.ALBUM_RELEASE_TYPE_LIST,
             ", ".join(album_release_types.types))
-    updated_metadata.set_value(AlbumMetadataModel.ALBUM_USER_RATING, subsonic_util.get_album_user_rating(album))
+    updated_metadata.set_value(AlbumMetadataModel.ALBUM_USER_RATING, album.getUserRating())
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_DISPLAY_ARTIST, subsonic_util.get_album_display_artist(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_EXPLICIT_STATUS, subsonic_util.get_explicit_status(album))
     is_compilation: bool | None = subsonic_util.get_album_is_compilation(album)
@@ -224,7 +225,7 @@ def build_album_metadata(
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_PLAY_COUNT, subsonic_util.get_album_play_count(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_PLAYED, subsonic_util.get_album_played(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_SORT_NAME, subsonic_util.get_album_sort_name(album))
-    updated_metadata.set_value(AlbumMetadataModel.ALBUM_VERSION, subsonic_util.get_album_version(album))
+    updated_metadata.set_value(AlbumMetadataModel.ALBUM_VERSION, album.getVersion())
     ord: ReleaseDate | None = album_util.get_album_release_date(album, ItemKey.ORIGINAL_RELEASE_DATE)
     year: int | None = album.getYear()
     if ord is not None and ord.year is not None:
@@ -317,7 +318,9 @@ def build_song_metadata(
     updated_metadata.set_value(SongMetadataModel.SONG_IS_DIR, subsonic_util.get_song_is_dir(song=song))
     updated_metadata.set_value(SongMetadataModel.SONG_MEDIA_TYPE, subsonic_util.get_media_type(obj=song))
     updated_metadata.set_value(SongMetadataModel.SONG_MUSICBRAINZ_ID, subsonic_util.get_song_musicbrainz_id(song=song))
-    updated_metadata.set_value(SongMetadataModel.SONG_PATH, song.getPath())
+    song_path: str = song.getPath()
+    updated_metadata.set_value(SongMetadataModel.SONG_DIRECTORY, album_util.get_dir_from_path(song_path))
+    updated_metadata.set_value(SongMetadataModel.SONG_PATH, song_path)
     updated_metadata.set_value(SongMetadataModel.SONG_PLAY_COUNT, subsonic_util.get_song_play_count(song=song))
     updated_metadata.set_value(SongMetadataModel.SONG_PLAYED, subsonic_util.get_song_played(song=song))
     updated_metadata.set_value(SongMetadataModel.SONG_YEAR, subsonic_util.get_song_year(song=song))

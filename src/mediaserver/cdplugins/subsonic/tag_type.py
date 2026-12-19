@@ -19,11 +19,8 @@ from enum import Enum
 
 import idgenerator
 
-import config
-import constants
-
-base_chars: str = string.ascii_lowercase + string.digits
-current_id: int | None = None
+_base_chars: str = string.ascii_lowercase + string.digits
+_current_id: int | None = None
 
 
 class TagTypeNotFoundException(Exception):
@@ -37,12 +34,12 @@ class _TagTypeData:
             tag_title: str,
             query_type: str | None = None,
             description_provider: Callable[[], str] | None = None):
-        global current_id
-        if current_id is None:
-            current_id = 0
+        global _current_id
+        if _current_id is None:
+            _current_id = 0
         else:
-            current_id += 1
-        self._tag_name: str = idgenerator.number_to_base_decoded(n=current_id, base_chars=base_chars)
+            _current_id += 1
+        self._tag_name: str = idgenerator.number_to_base_decoded(n=_current_id, base_chars=_base_chars)
         self._tag_title: str = tag_title
         self._query_type: str | None = query_type
         self._description_provider: Callable[[], str] | None = description_provider
@@ -181,10 +178,7 @@ class TagType(Enum):
         # we return the name of the enum because it will be encoded anyway
         # otherwise return the short tag_name which is a
         # base encoded string of the auto() value
-        if config.get_config_param_as_bool(constants.ConfigParam.MINIMIZE_IDENTIFIER_LENGTH):
-            return self.name
-        else:
-            return self.value.tag_name
+        return self.name
 
     @property
     def tag_title(self) -> str:

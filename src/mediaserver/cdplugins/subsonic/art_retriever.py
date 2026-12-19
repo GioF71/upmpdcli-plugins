@@ -26,6 +26,7 @@ import subsonic_util
 from msgproc_provider import msgproc
 from persistence_tuple import ArtistAlbumCoverArt
 from retrieved_art import RetrievedArt
+from structures import RandomObjectForCoverArt
 from subsonic_connector.album import Album
 from subsonic_connector.album_list import AlbumList
 from subsonic_connector.artist import Artist
@@ -45,10 +46,10 @@ def _get_cover_art_from_res_album_list(
     if not response or not response.isOk() or len(response.getObj().getAlbums()) == 0:
         return None
     album_list: list[Album] = response.getObj().getAlbums()
-    return __get_cover_art_from_album_list(album_list=album_list, random=random)
+    return _get_cover_art_from_album_list(album_list=album_list, random=random)
 
 
-def __get_cover_art_from_album_list(album_list: list[Album], random: bool = False) -> RetrievedArt | None:
+def _get_cover_art_from_album_list(album_list: list[Album], random: bool = False) -> RetrievedArt | None:
     album_list = _filter_album_without_cover_art(album_list=album_list)
     if not album_list or len(album_list) == 0:
         return None
@@ -62,28 +63,25 @@ def _filter_album_without_cover_art(album_list: list[Album] | None) -> list[Albu
     return [album for album in album_list if album.getCoverArt()]
 
 
-def _consume_random_album_for_cover_art(tag_to_entry_context: TagToEntryContext | None = None) -> Album | None:
+def _consume_random_object_for_cover_art(tag_to_entry_context: TagToEntryContext | None = None) -> RandomObjectForCoverArt | None:
     def msgproc_log(msg: str):
-        msgproc.log(f"_consume_random_album_for_cover_art {msg}")
+        msgproc.log(f"_consume_random_object_for_cover_art {msg}")
     if tag_to_entry_context is None:
         msgproc_log("cannot return an album because a context is not available")
         return None
-    random_album_list: list[Album] = tag_to_entry_context.random_album_list
-    msgproc_log(f"Albums available in tagToEntryContext [{len(random_album_list)}] ...")
-    select_album: Album | None = None
-    while not select_album and len(random_album_list) > 0:
-        select: Album = random_album_list.pop(0)
+    #random_album_list: list[Album] = tag_to_entry_context.random_album_list
+    #msgproc_log(f"Albums available in tagToEntryContext [{len(random_album_list)}] ...")
+    # select: Album | None = None
+    while (select := tag_to_entry_context.pop_obj()) is not None:
         # does the album have a cover art?
-        if select.getCoverArt() is not None:
-            msgproc_log(f"consumed album [{select.getId()}] "
-                        f"[{subsonic_util.get_album_name(select)}] "
-                        f"by [{subsonic_util.get_album_display_artist(album=select)}]")
+        if select.cover_art is not None:
+            msgproc_log(f"consumed object [{select.object_id}] "
+                        f"type [{type(select.obj).__name__}] [{select.object_name}]")
             return select
         else:
-            msgproc_log(f"skipping album [{select.getId()}] "
-                        f"[{subsonic_util.get_album_name(select)}] "
-                        f"from [{subsonic_util.get_album_display_artist(album=select)}] (no cover art)")
-    msgproc_log("cannot return an album")
+            msgproc_log(f"skipping album [{select.object_id}] "
+                        f"type [{type(select.obj).__name__}] [{select.object_name}] (no cover art)")
+    msgproc_log(f"cannot return a [{type(RandomObjectForCoverArt).__name__}] instance")
     return None
 
 
@@ -95,9 +93,9 @@ def group_albums_art_retriever(tag_to_entry_context: TagToEntryContext | None = 
     if art is not None:
         return art
     # else random album from context, if available
-    select_album: Album | None = _consume_random_album_for_cover_art(tag_to_entry_context=tag_to_entry_context)
+    random_obj: RandomObjectForCoverArt | None = _consume_random_object_for_cover_art(tag_to_entry_context=tag_to_entry_context)
     # set RetrievedArt if album is found
-    art = RetrievedArt(obj=select_album) if select_album else None
+    art = RetrievedArt(obj=random_obj.obj) if random_obj is not None else None
     # otherwise fallback to random
     if not art:
         art = random_albums_art_retriever()
@@ -109,9 +107,9 @@ def group_artists_art_retriever(tag_to_entry_context: TagToEntryContext | None =
     allow_fav: bool = config.get_config_param_as_bool(constants.ConfigParam.ALLOW_FAVORITES_FOR_FRONT_PAGE_TAGS)
     art: RetrievedArt | None = favourite_artist_art_retriever() if allow_fav else None
     # else random album from context, if available
-    select_album: Album | None = _consume_random_album_for_cover_art(tag_to_entry_context=tag_to_entry_context)
+    random_obj: RandomObjectForCoverArt | None = _consume_random_object_for_cover_art(tag_to_entry_context=tag_to_entry_context)
     # set RetrievedArt if album is found
-    art = RetrievedArt(obj=select_album) if select_album else None
+    art = RetrievedArt(obj=random_obj.obj) if random_obj is not None else None
     # otherwise fallback to random
     if not art:
         art = random_albums_art_retriever()
@@ -123,9 +121,9 @@ def group_songs_art_retriever(tag_to_entry_context: TagToEntryContext | None = N
     allow_fav: bool = config.get_config_param_as_bool(constants.ConfigParam.ALLOW_FAVORITES_FOR_FRONT_PAGE_TAGS)
     art: RetrievedArt | None = _art_for_favourite_song(random=True) if allow_fav else None
     # else random album from context, if available
-    select_album: Album | None = _consume_random_album_for_cover_art(tag_to_entry_context=tag_to_entry_context)
+    random_obj: RandomObjectForCoverArt | None = _consume_random_object_for_cover_art(tag_to_entry_context=tag_to_entry_context)
     # set RetrievedArt if album is found
-    art = RetrievedArt(obj=select_album) if select_album else None
+    art = RetrievedArt(obj=random_obj.obj) if random_obj is not None else None
     # else random
     if not art:
         art = random_albums_art_retriever()
@@ -145,9 +143,9 @@ def recently_added_albums_art_retriever(tag_to_entry_context: TagToEntryContext 
 
 
 def random_albums_art_retriever(tag_to_entry_context: TagToEntryContext | None = None) -> RetrievedArt | None:
-    select_album: Album | None = _consume_random_album_for_cover_art(tag_to_entry_context=tag_to_entry_context)
-    if select_album:
-        return RetrievedArt(obj=select_album)
+    random_obj: RandomObjectForCoverArt | None = _consume_random_object_for_cover_art(tag_to_entry_context=tag_to_entry_context)
+    if random_obj is not None:
+        return RetrievedArt(obj=random_obj.obj)
     response: Response[AlbumList] = request_cache.get_random_album_list(
         size=config.get_items_per_page(),
         musicFolderId=config.get_config_param_as_str(constants.ConfigParam.MUSIC_FOLDER_ID))
@@ -201,14 +199,14 @@ def get_album_cover_art_uri_by_artist(artist: Artist, force_save: bool = False) 
     if len(non_appearances) > 0:
         subsonic_util.sort_albums_by_date(album_list=non_appearances)
         # take first with a coverArt
-        non_appearances_cover_art: str | None = __get_first_cover_art_from_album_list(album_list=non_appearances)
+        non_appearances_cover_art: str | None = _get_first_cover_art_from_album_list(album_list=non_appearances)
         if non_appearances_cover_art:
             return subsonic_util.build_cover_art_url(item_id=non_appearances_cover_art)
     # fallback into appearances
     if len(appearances) > 0:
         subsonic_util.sort_albums_by_date(album_list=appearances)
         # take first with a coverArt
-        appearances_cover_art: str | None = __get_first_cover_art_from_album_list(album_list=appearances)
+        appearances_cover_art: str | None = _get_first_cover_art_from_album_list(album_list=appearances)
         if appearances_cover_art:
             return subsonic_util.build_cover_art_url(item_id=appearances_cover_art)
     # otherwise we fallback to other options
@@ -279,7 +277,7 @@ def get_album_cover_art_by_artist_id(artist_id: str | None, skip_artist_metadata
     if len(as_main_artist_album_list) > 0:
         select_album_list = as_main_artist_album_list
     subsonic_util.sort_albums_by_date(select_album_list)
-    select_album: Album | None = __get_first_album_with_cover_art_from_album_list(select_album_list)
+    select_album: Album | None = _get_first_album_with_cover_art_from_album_list(select_album_list)
     if verbose:
         msgproc_log(f"for artist_id [{artist_id}] "
                     f"select_album [{select_album.getId() if select_album else 'None'}]")
@@ -295,19 +293,19 @@ def get_album_cover_art_url_by_artist_id(artist_id: str, skip_artist_metadata_ca
     return subsonic_util.build_cover_art_url(item_id=cover_art) if cover_art else None
 
 
-def __get_first_album_with_cover_art_from_album_list(album_list: list[Album]) -> Album | None:
+def _get_first_album_with_cover_art_from_album_list(album_list: list[Album]) -> Album | None:
     for album in album_list if album_list else []:
         if album.getCoverArt():
             if config.get_verbose_logging():
-                msgproc.log(f"__get_first_album_with_cover_art_from_album_list using album [{album.getId()}] "
+                msgproc.log(f"_get_first_album_with_cover_art_from_album_list using album [{album.getId()}] "
                             f"coverArt [{album.getCoverArt()}]")
             return album
     # none found
     return None
 
 
-def __get_first_cover_art_from_album_list(album_list: list[Album]) -> str | None:
-    album: Album | None = __get_first_album_with_cover_art_from_album_list(album_list=album_list)
+def _get_first_cover_art_from_album_list(album_list: list[Album]) -> str | None:
+    album: Album | None = _get_first_album_with_cover_art_from_album_list(album_list=album_list)
     return album.getCoverArt() if album else None
 
 
@@ -321,7 +319,7 @@ def __favourite_albums_art_retriever() -> RetrievedArt | None:
     if not response.isOk():
         return None
     album_list: list[Album] = response.getObj().getAlbums()
-    return __get_cover_art_from_album_list(album_list=album_list, random=True)
+    return _get_cover_art_from_album_list(album_list=album_list, random=True)
 
 
 def favourite_artist_art_retriever(tag_to_entry_context: TagToEntryContext | None = None) -> RetrievedArt | None:

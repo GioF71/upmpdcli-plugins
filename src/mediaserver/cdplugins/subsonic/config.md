@@ -40,7 +40,6 @@ allowblacklistedcodecinsong|Show codecs that do not belong to whitelist in song 
 serversidescrobbling|Scrobble to the subsonic server when trackuri is invoked|False
 dumpactiononmbalbumcache|Show actions on album cache in logs|False
 setclasstoalbumfornavigablealbum|Force the navigable album to have the album class|False
-dumpalbumsortabledate|Show what is used for sorting by date in logs|False
 showalbumpathsinlog|Show album path in logs|False
 showartistid|Show artist id in artist|False
 searchlimit|Max items to show when searching|50
@@ -51,7 +50,6 @@ itemsperpage|Items per page|20
 maxadditionalartists|Max additional artists shown without creating a dedicated entry|25
 maxartistsperpage|Artists per page|20
 maxadditionalalbumartistsperpage|Max number of additional artists per page|10
-dumpstreamingproperties|Dump streaming properties to log|False
 appendcodecstoalbum|Show codec in album|False
 appendrolestoartist|Append roles to artist|False
 transcodecodec|Transcode codec to use|<< None >>
@@ -73,7 +71,6 @@ maintenancemaxalbumloadsize|Max number of albums to load for a single page in or
 genreviewsearchalbumsforcoverart|Search albums for cover art for genres view (it might be slow)|False
 allowartistcoverart|Allow to use coverArt from subsonic api for artist art. Usually it's safe to enable. Can be slow on navidrome when spotify is integrated because of throttling|True
 allowfavoritesforfrontpagetags|Allow to use favorites when searching images to apply to the initial view entries|False
-allowshufflerandomalbumsforfrontpagetags|Allow to shuffle random albums when selecting image for initial view entries|True
 defeatcoverarturl|Allows to entirely defeat loading of cover art|False
 logwithtimestamp|Adds a timestamp to log entries|True
 maxrandomsonglistsize|Max number of random songs to display|250
@@ -94,7 +91,6 @@ allowduplicatealbums|Show entries that will display albums with the same title a
 browsewithoutcache|Set value of no_cache when browsing the library|False
 searchwithoutcache|Set value of no_cache when browsing search results|True
 tracepersistenceoperations|Trace persistence operations|False
-minimizeidentifierlength|Set value to true/1 in order to minimize the length of identifiers, this might solve issues with some Denon AVR, but will create lots of database entries. If disabled, the identifier strings might be a lot longer but no dedicated entries will be created on the database|True
 purgeidentifiercache|Purge the identifier cache records created by id caching|False
 executevacuum|Execute VACUUM on startup (reduce db size)|False
 cachedrequesttimeoutsec|Timeout for cached requests in seconds|30
@@ -111,14 +107,15 @@ stripversionfromtitle|Strip album version from title|True
 musicfolderid|Filter using the specified music folder id|<< None >>
 allowartistduplicatealbumtitle|Add an entry which will display albums with the same title, if any|True
 allowartistduplicatealbumtitleversion|Add an entry which will display albums with the same title and version, if any|True
+metadatausecontributorsubrole|Use subrole information for contributors in metadata|False
 enablealbumpropertykeylabelinitialf1|Enable the album property key label initial|False
 enablealbumpropertykeylabelinitialf2|Enable the album property key label initial (first two)|False
 enablealbumpropertykeylabelinitialf3|Enable the album property key label initial (first three)|False
 enablealbumpropertykeyhascoverart|Enable the album property key 'Has Cover Art'|True
 enablealbumpropertykeyhasmusicbrainz|Enable the album property key 'Has MusicBrainz'|True
-preloadsearchsize|Search count during preload, defaults to 100|25
-preloadlogeverynsearches|How often we want a feedback of what's loading|20
-preloadyieldmillisec|How much to wait in order to allow the main thread and avoid those 'locked database' errors|10
+preloadsearchsize|Search count during preload, defaults to 100|50
+preloadlogeverynsearches|How often we want a feedback of what's loading|10
+preloadyieldmillisec|How much to wait in order to allow the main thread and avoid those 'locked database' errors|5
 databasetimeout|Specify the timeout for the database|30
 databasebusytimeout|Specify the busy timeout for the database|30
 enableselftesting|Enable automatic self testing (especially useful when developing)|0

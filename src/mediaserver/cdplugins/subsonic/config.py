@@ -101,7 +101,7 @@ def is_tag_supported(tag: TagType) -> bool:
 
 
 def get_config_param_as_str(configuration_parameter: constants.ConfigParam, allow_non_str: bool = False) -> str | None:
-    dv: str | None = configuration_parameter.default_value
+    dv: Any | None = configuration_parameter.default_value
     if dv is not None and not isinstance(dv, str) and not allow_non_str:
         raise ConfigurationException(f"Invalid default value for [{configuration_parameter.key}]")
     v: Any = _get_option_value(configuration_parameter.key, dv)

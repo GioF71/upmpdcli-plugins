@@ -60,7 +60,7 @@ def _words_to_array(word_list: list[str]) -> list[str]:
 class PrimaryReleaseType(Enum):
     ALBUM = _ReleaseTypeDefinition(["album"])
     SINGLE = _ReleaseTypeDefinition(["single"])
-    EP = _ReleaseTypeDefinition(["ep"])
+    EP = _ReleaseTypeDefinition(["ep"], display_value="EP")
     BROADCAST = _ReleaseTypeDefinition(["broadcast"])
     OTHER = _ReleaseTypeDefinition(["other"])
 
@@ -105,7 +105,7 @@ class SecondaryReleaseType(Enum):
 
 
 def match_primary_release_type(t: str) -> PrimaryReleaseType | None:
-    if not t:
+    if t is None or len(t) == 0:
         return None
     low_t: str = t.lower()
     prt: PrimaryReleaseType
@@ -116,7 +116,7 @@ def match_primary_release_type(t: str) -> PrimaryReleaseType | None:
 
 
 def match_secondary_release_type(t: str) -> SecondaryReleaseType | None:
-    if not t:
+    if t is None or len(t) == 0:
         return None
     low_t: str = t.lower()
     srt: SecondaryReleaseType
@@ -146,16 +146,16 @@ def any_secondary_release_type(value_list: list[str]) -> bool:
         type_matcher=is_secondary_release_type)) > 0
 
 
-def display_value(value: str) -> str:
-    if not value:
-        return None
-    primary: PrimaryReleaseType = match_primary_release_type(value)
-    if primary:
+def display_value(value: str | None) -> str:
+    if value is None or len(value) == 0:
+        return ""
+    primary: PrimaryReleaseType | None = match_primary_release_type(value)
+    if primary is not None:
         return primary.display_value
-    secondary: SecondaryReleaseType = match_secondary_release_type(value)
-    if secondary:
+    secondary: SecondaryReleaseType | None = match_secondary_release_type(value)
+    if secondary is not None:
         return secondary.display_value
-    return value.title()
+    return smart_title(value)
 
 
 def extract_release_types(value_list: list[str], type_matcher: Callable[[str], bool]) -> list[str]:
@@ -226,7 +226,7 @@ compilation_is_secondary: bool = any_secondary_release_type(["Album", "Compilati
 if not compilation_is_secondary:
     raise MusicBrainzUtilsException("Compilation should match as secondary")
 # extract correctly
-album_extract: list[str] = extract_release_types(
+album_extract: str = extract_release_types(
     value_list=["Demo", "Album"],
     type_matcher=is_primary_release_type)[0]
 if not PrimaryReleaseType.ALBUM == match_primary_release_type(album_extract):
