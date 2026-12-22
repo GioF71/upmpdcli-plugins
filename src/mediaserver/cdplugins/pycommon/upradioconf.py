@@ -149,7 +149,7 @@ def radioToEntry(pid, id, radio):
         "uri": radio["streamUri"],
         "tp": "it",
         "res:mime": mime,
-        "upnp:class": "object.item.audioItem.musicTrack",
+        "upnp:class": "object.item.audioItem.audioBroadcast",
         "upnp:albumArtURI": radio["artUri"],
         "tt": radio["title"],
         # This is for Kodi mostly, to avoid displaying a big "Unknown" placeholder
