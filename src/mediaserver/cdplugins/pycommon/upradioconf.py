@@ -154,7 +154,7 @@ def radioToEntry(pid, id, radio):
         "tt": radio["title"],
         # This is for Kodi mostly, to avoid displaying a big "Unknown" placeholder
         "upnp:artist": "Internet Radio",
-        "upnp:album": "upmpdcli",
+        "upnp:album": radio["title"],
     }
 
 
