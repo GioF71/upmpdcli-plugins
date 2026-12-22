@@ -68,6 +68,8 @@ public:
     std::unordered_map<std::string, std::string> fullresponse;
 };
 
+// Content cache entry. At the moment, we only cache complete contents, so that offset is always 0
+// an total exact when actually stored inside the cache.
 class ContentCacheEntry {
 public:
     int toResult(int stidx, int cnt, vector<UpSong>& entries) const;
@@ -77,9 +79,10 @@ public:
     vector<UpSong> m_results;
 };
 
-// Storing previous results: we now only cache data from the worker when it is a
-// complete result: totalsize set and equal to the obtained size. This is 
-// tested by the cache users, not internally by the cache code.
+// Storing previous results: we now only cache data from the worker when it is a complete result:
+// totalsize set and equal to the obtained size. This is tested by the cache users, not internally
+// by the cache code. The cache key is pluginname+objid for browse, and plugname+objid+srch for
+// searches.
 class ContentCache {
 public:
     ContentCache(int retention_secs = 120)
@@ -671,16 +674,18 @@ int PlgWithSlave::browse(const string& objid, int stidx, int cnt, vector<UpSong>
         // Check cache
         auto cep = m->bcache.get(cachekey);
         if (cep) {
+            // Note: we now only cache entire contents, cep->m_offset is always 0. The following is
+            // partially a remnant of the old version.
             LOGDEB("PlgWithSlave::browse: found cache entry: offset " << cep->m_offset <<
                    " count " << cep->m_results.size() << " total " << cep->m_total << "\n");
+            int ccnt = cnt;
             if (cep->m_total > 0 && cnt + stidx > cep->m_total) {
-                cnt = cep->m_total - stidx;
-                LOGDEB("PlgWithSlave::browse: adjusted cnt to " << cnt << "\n");
+                ccnt = std::max(0, cep->m_total - stidx);
             }
             if (cep->m_offset <= stidx &&
-                int(cep->m_results.size()) - (stidx - cep->m_offset) >= cnt) {
+                int(cep->m_results.size()) - (stidx - cep->m_offset) >= ccnt) {
                 LOGDEB("PlgWithSlave::browse: returning cached data\n");
-                return cep->toResult(stidx, cnt, retsongs);
+                return cep->toResult(stidx, ccnt, retsongs);
             }
         }
     }
@@ -727,12 +732,18 @@ int PlgWithSlave::browse(const string& objid, int stidx, int cnt, vector<UpSong>
     if (flg == CDPlugin::BFChildren) {
         vector<UpSong> results;
         jsonToUpSongs(ite->second, results);
+        
         if (total == -1 && (int)results.size() != cnt) {
             // Try to work around problem in vlc which does not like it at all when totalmatches is
             // not set. Interpret a partial read as eof and compute a synthetic total (do what the
             // CP should do with totalmatches==0 actually)
+            // Note that it also triggers when the plugins sent more than cnt, which works fine for
+            // e.g. radio-browser (which sends its whole list, ignoring the count), but is quite
+            // untidy (and leaves aside the case where whole.size==cnt). We probably should have an
+            // explicit flag instead, saying "this is the whole list, cache it"
             total = stidx + results.size();
         }
+
         // Only store complete contents in the cache.
         auto docache = !nocache && resoffs == 0 && total > 0 && (int)results.size() == total;
         LOGDEB0("PlgWithSlave::browse: nocache " << nocache << " resoffs " << resoffs
