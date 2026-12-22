@@ -103,7 +103,7 @@ Section: sound
 Depends: upmpdcli, python3, ${misc:Depends}
 Description: upmpdcli Subsonic plugin
  upmpdcli-subsonic allows upmpdcli to proxy access to a Subsonic or
- Navidrome server. It needs the installation of the pysonic
+ Navidrome server. It needs the installation of the py-sonic
  (version 1.2.0) Python module (not packaged
  by Debian, use PyPI).
 

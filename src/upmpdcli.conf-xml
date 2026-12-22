@@ -638,18 +638,29 @@ upradiostitle = Upmpdcli Radio List
 # <var name="radio-browseruser" type="string"><brief>Bogus user name variable.</brief>
 # <descr>Decides if the service should be started. Set it to any arbitrary value.</descr></var>
 #radio-browseruser = bugsbunny
+
 # <var name="radio-browsertitle" type="string"> <brief>Plugin Title.</brief><descr>This
 # will be displayed as the plugin entry in the Media Server root
 # directory.</descr></var>
 #radio-browsertitle = Radio Browser
-# <var name="radio-browseripinfotoken" type="string"> <brief>IPInfo token.</brief><descr>Set your ipinfo
-# token in order to have the shortcut to the local radios.</descr></var>
+
+# <var name="radio-browseripinfotoken" type="string"> <brief>IPInfo token.</brief>
+# <descr>Set your ipinfo token in order to have the shortcut to the local radios.</descr></var>
 #radio-browseripinfotoken = your-ipinfo-token
-# <var name="radio-browsercountry" type="string"> <brief>The preferred country.</brief><descr>Set this
-# to the preferred country in order to have the shortcut to the local radios.
+
+# <var name="radio-browsercountry" type="string"> <brief>The preferred country.</brief>
+# <descr>Set this to the preferred country in order to have the shortcut to the local radios.
 # This is alternative to using the ipinfo token.
 # The values is to be specified in the form of a country code, e.g. `FR`, `IT`, etc.</descr></var>
-#radio-browsercountry = your-ipinfo-token
+#radio-browsercountry = FR
+
+# <var name="radio-browserlimit" type="int">
+# <brief>Maximum number of entries fetched from the server.</brief>
+# <descr>No paging is currently implemented, so any data beyond the limit will not be seen.
+# </descr></var>
+#radio-browserlimit = 2000
+
+
 
 # <grouptitle>Radio Paradise (https://www.radioparadise.com/) plugin parameters</grouptitle>
 

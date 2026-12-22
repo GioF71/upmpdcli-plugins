@@ -67,9 +67,13 @@ def _get_country_code() -> str:
 
 _g_rb = None
 _g_country = None
+_g_browserlimit = None
 def _initradios():
     global _g_rb
     global _g_country
+    global _g_browserlimit
+    if _g_browserlimit is None:
+        _g_browserlimit = getOptionValue(f"{__plugin_name}limit", dflt=2000)
     if not _g_rb:
         _g_rb = pyradios.RadioBrowser()
         global _ccodetoc
@@ -199,7 +203,7 @@ def browse(a):
     # them any more), and filterargs is the current state of the selection. setcrits and
     # filterargs.keys() are equivalent may use different keys (e.g. countries vs countrycodes).
     if lastcrit:
-        filter = facets.RadioFacets(_g_rb, **filterargs)
+        filter = facets.RadioFacets(_g_rb, limit=_g_browserlimit, **filterargs)
     else:
         filter = None
 
@@ -257,7 +261,7 @@ def search(a):
     _initradios()
     sstr = a["value"]
     filterargs["name"] = sstr
-    result = _g_rb.search(**filterargs)
+    result = _g_rb.search(limit=_g_browserlimit, **filterargs)
     #uplog(f"SEARCH RESULT for [{sstr}]: {result}")
     entries = []
     for radio in result if result else []:
