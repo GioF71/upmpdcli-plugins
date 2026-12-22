@@ -647,6 +647,10 @@ int PlgWithSlave::browse(const string& objid, int stidx, int cnt, vector<UpSong>
 {
     std::unique_lock<std::mutex> lock(m->mutex);
     LOGDEB("PlgWithSlave::browse: offset " << stidx << " cnt " << cnt << "\n");
+    if (stidx < 0 || cnt < 0) {
+        LOGINF("PlgWithSlave::browse: negative offset or count\n");
+        return -1;
+    }
     retsongs.clear();
     if (!m->maybeStartCmd()) {
         return errorEntries(objid, retsongs);
@@ -723,10 +727,16 @@ int PlgWithSlave::browse(const string& objid, int stidx, int cnt, vector<UpSong>
     if (flg == CDPlugin::BFChildren) {
         vector<UpSong> results;
         jsonToUpSongs(ite->second, results);
+        if (total == -1 && (int)results.size() != cnt) {
+            // Try to work around problem in vlc which does not like it at all when totalmatches is
+            // not set. Interpret a partial read as eof and compute a synthetic total (do what the
+            // CP should do with totalmatches==0 actually)
+            total = stidx + results.size();
+        }
         // Only store complete contents in the cache.
         auto docache = !nocache && resoffs == 0 && total > 0 && (int)results.size() == total;
         LOGDEB0("PlgWithSlave::browse: nocache " << nocache << " resoffs " << resoffs
-               << " total " << total << " count " << ite->second.size() << " docache " << 
+               << " total " << total << " count " << results.size() << " docache " << 
                docache << "\n");
         ContentCacheEntry entry;
         ContentCacheEntry &e = docache ? m->bcache.set(cachekey, entry) : entry;
@@ -818,7 +828,11 @@ int PlgWithSlave::search(const string& ctid, int stidx, int cnt, const string& s
                          vector<UpSong>& retsongs, const vector<string>& sortcrits)
 {
     std::unique_lock<std::mutex> lock(m->mutex);
-    LOGDEB("PlgWithSlave::search: [" << searchstr << "]\n");
+    LOGDEB("PlgWithSlave::search: [" << searchstr << "] stidx " << stidx << " cnt " << cnt << "\n");
+    if (stidx < 0 || cnt < 0) {
+        LOGINF("PlgWithSlave::search: negative offset or count\n");
+        return -1;
+    }
     retsongs.clear();
     if (!m->maybeStartCmd()) {
         return errorEntries(ctid, retsongs);

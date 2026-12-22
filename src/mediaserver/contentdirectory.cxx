@@ -14,6 +14,9 @@
  *       Free Software Foundation, Inc.,
  *       59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
  */
+
+// #define LOGGER_LOCAL_LOGINC 4
+
 #include "config.h"
 
 #include "contentdirectory.hxx"
@@ -412,14 +415,14 @@ int ContentDirectory::actBrowse(const SoapIncoming& sc, SoapOutgoing& data)
     }
     int in_StartingIndex;
     ok = sc.get("StartingIndex", &in_StartingIndex);
-    if (!ok) {
-        LOGERR("ContentDirectory::actBrowse: no StartingIndex in params\n");
+    if (!ok || in_StartingIndex < 0) {
+        LOGERR("ContentDirectory::actBrowse: no or bad StartingIndex in params\n");
         return UPNP_E_INVALID_PARAM;
     }
     int in_RequestedCount;
     ok = sc.get("RequestedCount", &in_RequestedCount);
-    if (!ok) {
-        LOGERR("ContentDirectory::actBrowse: no RequestedCount in params\n");
+    if (!ok || in_RequestedCount < 0) {
+        LOGERR("ContentDirectory::actBrowse: no or bad RequestedCount in params\n");
         return UPNP_E_INVALID_PARAM;
     }
     std::string in_SortCriteria;
@@ -501,6 +504,8 @@ int ContentDirectory::actBrowse(const SoapIncoming& sc, SoapOutgoing& data)
     data.addarg("NumberReturned", out_NumberReturned);
     data.addarg("TotalMatches", out_TotalMatches);
     data.addarg("UpdateID", out_UpdateID);
+    LOGDEB0("ContentDirectory::actBrowse: NumberReturned " << out_NumberReturned << " TotalMatches "
+            << out_TotalMatches << " UpdateID " << out_UpdateID << "\n");
     return UPNP_E_SUCCESS;
 }
 
