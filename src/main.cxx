@@ -302,77 +302,12 @@ int main(int argc, char *argv[])
         }
     }
         
-    string value;
-
     string logfilename;
     getOptionValue("logfilename", logfilename);
-    string friendlyname;
-    getOptionValue("friendlyname", friendlyname, dfltFriendlyName);
-    getOptionValue("mpdhost", mpdhost, "localhost");
-    string iface;
-    getOptionValue("upnpiface", iface);
-    string upnpip;
-    if (iface.empty()) {
-        getOptionValue("upnpip", upnpip);
-    }
     int loglevel = getIntOptionValue("loglevel", Logger::LLINF);
-    bool enableOH = getBoolOptionValue("openhome", true);
-    bool enableAV = getBoolOptionValue("upnpav", true);
-    unsigned short upport = getIntOptionValue("upnpport", 0);
-    if (getOptionValue("mpdport", value) && !value.empty()) {
-        mpdport = atoi(value.c_str());
-    }
-    bool ownqueue = getBoolOptionValue("ownqueue", true);
-    string mpdpassword;
-    getOptionValue("mpdpassword", mpdpassword);
-    opts.options |= UpMpd::upmpdNoContentFormatCheck;
-    if (getOptionValue("checkcontentformat", value) && !value.empty() && stringToBool(value)) {
-        // If option is specified and 1, unset nocheck flag
-        opts.options &= ~UpMpd::upmpdNoContentFormatCheck;
-    }
-    bool ohmetapersist = getBoolOptionValue("ohmetapersist", true);
-
-    getOptionValue("pkgdatadir", g_datadir, DATADIR);
-    if (g_datadir.empty()) {
-        // Built as portable install. Use the executable name to compute a likely location
-        auto bindir = path_thisexecdir();
-        g_datadir = path_cat(path_getfather(bindir), {"share", "upmpdcli"});
-    }
-    path_catslash(g_datadir);
-    string iconpath = path_cat(g_datadir, "icon.png");
-    if (!path_exists(iconpath)) {
-        iconpath.clear();
-    }
-    string presentationhtml = path_cat(g_datadir, "presentation.html");
-
-    getOptionValue("iconpath", iconpath);
-    getOptionValue("presentationhtml", presentationhtml);
-    getOptionValue("cachedir", opts.cachedir);
-    string pidfilename;
-    getOptionValue("pidfile", pidfilename, "/var/run/upmpdcli.pid");
-
-    opts.schttpport = getIntOptionValue("schttpport", 0);
-    getOptionValue("scplaymethod", opts.scplaymethod);
-    // Path for the sc2mpd command, or empty
-    string sc2mpdpath;
-    getOptionValue("sc2mpd", sc2mpdpath);
-    string screceiverstatefile;
-    getOptionValue("screceiverstatefile", screceiverstatefile);
-    if (getOptionValue("scnosongcastsource", value) && !value.empty() && stringToBool(value)) {
-        // If option is specified and 1, set flag
-        opts.options |= UpMpd::upmpdNoSongcastSource;
-    }
-    opts.ohmetasleep = getIntOptionValue("ohmetasleep", 0);
-    // Sender mode: path for the command creating the mpd and mpd2sc
-    // processes, and port for the auxiliary mpd.
-    string senderpath;
-    getOptionValue("scsenderpath", senderpath);
-    int sendermpdport = getIntOptionValue("scsendermpdport", 6700);
-    g_lumincompat = getBoolOptionValue("lumincompat", false);
-
     // If we are root, and the log file exists, we need to temporarily chown it to root, because it
     // may not be writable else (e.g. sticky world-writable /tmp)
-    if (geteuid() == 0 && !logfilename.empty() && logfilename.compare("stderr") &&
+    if (geteuid() == 0 && !logfilename.empty() && logfilename != "stderr" &&
         path_exists(logfilename)) {
         if (chown(logfilename.c_str(), 0, -1) < 0 && errno != ENOENT) {
             std::cerr << "chown(" << logfilename << ") : errno : " << errno << '\n';
@@ -384,6 +319,18 @@ int main(int argc, char *argv[])
     }
     Logger::getTheLog("")->reopen(logfilename);
     Logger::getTheLog("")->setLogLevel(Logger::LogLevel(loglevel));
+
+    getOptionValue("cachedir", opts.cachedir);
+    string pidfilename;
+    getOptionValue("pidfile", pidfilename, "/var/run/upmpdcli.pid");
+    bool ohmetapersist = getBoolOptionValue("ohmetapersist", true);
+    getOptionValue("pkgdatadir", g_datadir, DATADIR);
+    if (g_datadir.empty()) {
+        // Built as portable install. Use the executable name to compute a likely location
+        auto bindir = path_thisexecdir();
+        g_datadir = path_cat(path_getfather(bindir), {"share", "upmpdcli"});
+    }
+    path_catslash(g_datadir);
 
     // If a streaming service is enabled, we need a Media Server. We let a static ContentDirectory
     // method decide this for us. The way we then implement it depends on the command line option
@@ -420,6 +367,8 @@ int main(int argc, char *argv[])
         break;
     }
 
+    bool enableOH = getBoolOptionValue("openhome", true);
+    bool enableAV = getBoolOptionValue("upnpav", true);
     // If neither OH nor AV are enabled, run as pure media server.
     // This is another way to do it besides the -m option
     if (!enableOH && !enableAV) {
@@ -574,6 +523,57 @@ int main(int argc, char *argv[])
 
 
 /////////////////////////// Dropped root /////////////////////////////
+    string friendlyname;
+    getOptionValue("friendlyname", friendlyname, dfltFriendlyName);
+    getOptionValue("mpdhost", mpdhost, "localhost");
+    string iface;
+    getOptionValue("upnpiface", iface);
+    string upnpip;
+    if (iface.empty()) {
+        getOptionValue("upnpip", upnpip);
+    }
+    unsigned short upport = getIntOptionValue("upnpport", 0);
+    string value;
+    if (getOptionValue("mpdport", value) && !value.empty()) {
+        mpdport = atoi(value.c_str());
+    }
+    bool ownqueue = getBoolOptionValue("ownqueue", true);
+    string mpdpassword;
+    getOptionValue("mpdpassword", mpdpassword);
+    opts.options |= UpMpd::upmpdNoContentFormatCheck;
+    if (getOptionValue("checkcontentformat", value) && !value.empty() && stringToBool(value)) {
+        // If option is specified and 1, unset nocheck flag
+        opts.options &= ~UpMpd::upmpdNoContentFormatCheck;
+    }
+
+    string iconpath = path_cat(g_datadir, "icon.png");
+    if (!path_exists(iconpath)) {
+        iconpath.clear();
+    }
+    string presentationhtml = path_cat(g_datadir, "presentation.html");
+
+    getOptionValue("iconpath", iconpath);
+    getOptionValue("presentationhtml", presentationhtml);
+
+    opts.schttpport = getIntOptionValue("schttpport", 0);
+    getOptionValue("scplaymethod", opts.scplaymethod);
+    // Path for the sc2mpd command, or empty
+    string sc2mpdpath;
+    getOptionValue("sc2mpd", sc2mpdpath);
+    string screceiverstatefile;
+    getOptionValue("screceiverstatefile", screceiverstatefile);
+    if (getOptionValue("scnosongcastsource", value) && !value.empty() && stringToBool(value)) {
+        // If option is specified and 1, set flag
+        opts.options |= UpMpd::upmpdNoSongcastSource;
+    }
+    opts.ohmetasleep = getIntOptionValue("ohmetasleep", 0);
+    // Sender mode: path for the command creating the mpd and mpd2sc
+    // processes, and port for the auxiliary mpd.
+    string senderpath;
+    getOptionValue("scsenderpath", senderpath);
+    int sendermpdport = getIntOptionValue("scsendermpdport", 6700);
+    g_lumincompat = getBoolOptionValue("lumincompat", false);
+
 
     if (sc2mpdpath.empty()) {
         // Do we have an sc2mpd command installed (for songcast)?
