@@ -146,8 +146,7 @@ void UpMpd::startnoloops()
 
 
 UpMpdOpenHome::UpMpdOpenHome(
-    UpMpd *upmpd, const std::string& deviceid, const std::string& friendlyname,
-    ohProductDesc_t& ohProductDesc)
+    UpMpd *upmpd, const std::string& deviceid, const std::string& friendlyname)
     : UpMpdDevice(upmpd, deviceid, friendlyname, "urn:av-openhome-org:device:Source:1")
 {
     bool noavt = (0 != (m_upmpd->getopts().options & UpMpd::upmpdNoAV));
@@ -204,13 +203,12 @@ UpMpdOpenHome::UpMpdOpenHome(
     // service of course). I could not find what Lumin does not
     // like when either Product:2 or ohcreds is enabled. Maybe
     // this will go away at some point.
-    m_ohpr = new OHProduct(m_upmpd, this, ohProductDesc, g_lumincompat ? 1 : 2);
+    m_ohpr = new OHProduct(m_upmpd, this, g_lumincompat ? 1 : 2);
     m_services.push_back(m_ohpr);
 }
 
 
-UpMpd::UpMpd(const string& hwaddr, const string& friendlyname,
-             ohProductDesc_t& ohProductDesc, MPDCli *mpdcli, Options opts)
+UpMpd::UpMpd(const string& hwaddr, const string& friendlyname, MPDCli *mpdcli, Options opts)
     : m_mpdcli(mpdcli), m_allopts(opts), m_mcachefn(opts.cachefn)
 {
     string mpdversion = "0.0.0";
@@ -236,7 +234,7 @@ UpMpd::UpMpd(const string& hwaddr, const string& friendlyname,
     }
     if (opts.options & upmpdDoOH) {
         std::string deviceid =  std::string("uuid:") + LibUPnP::makeDevUUID(friendlyname, hwaddr);
-        m_oh = new UpMpdOpenHome(this, deviceid, friendlyname, ohProductDesc);
+        m_oh = new UpMpdOpenHome(this, deviceid, friendlyname);
 #if LIBUPNPP_AT_LEAST(0,21,0)
         m_oh->setProductVersion("Upmpdcli", g_upmpdcli_package_version.c_str());
 #endif

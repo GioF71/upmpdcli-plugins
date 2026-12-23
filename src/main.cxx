@@ -108,32 +108,6 @@ Usage(FILE *fp = stderr)
 
 static const string dfltFriendlyName("UpMpd-%h");
 
-ohProductDesc_t ohProductDesc = {
-    // Manufacturer
-    {
-        "UpMPDCli heavy industries Co.",            // name
-        "Such nice guys and gals",                  // info
-        "http://www.lesbonscomptes.com/upmpdcli",   // url
-        ""                                          // imageUri
-    },
-    // Model
-    {
-        "UpMPDCli UPnP-MPD gateway",                // name
-        "",                                         // info
-        "http://www.lesbonscomptes.com/upmpdcli",   // url
-        ""                                          // imageUri
-    },
-    // Product
-    {
-        "Upmpdcli",                                 // name
-        // Can't use g_upmpdcli_package_version here because it's in an other file and may not be
-        // initialized yet (legit chrashes with gcc15).
-        UPMPDCLI_VERSION,                           // info
-        "",                                         // url
-        ""                                          // imageUri
-    }
-};
-
 // Static for cleanup in sig handler.
 static vector<UpnpDevice *> devs;
 static MPDCli *mpdclip{nullptr};
@@ -389,33 +363,6 @@ int main(int argc, char *argv[])
         opts.options |= UpMpd::upmpdNoSongcastSource;
     }
     opts.ohmetasleep = getIntOptionValue("ohmetasleep", 0);
-    getOptionValue("ohmanufacturername", ohProductDesc.manufacturer.name,
-                   ohProductDesc.manufacturer.name);
-    getOptionValue("ohmanufacturerinfo", ohProductDesc.manufacturer.info,
-        ohProductDesc.manufacturer.info);
-    getOptionValue("ohmanufacturerurl", ohProductDesc.manufacturer.url,
-        ohProductDesc.manufacturer.url);
-    getOptionValue("ohmanufacturerimageuri", ohProductDesc.manufacturer.imageUri,
-        ohProductDesc.manufacturer.imageUri);
-    getOptionValue("ohmodelname", ohProductDesc.model.name, ohProductDesc.model.name);
-    getOptionValue("ohmodelinfo", ohProductDesc.model.info, ohProductDesc.model.info);
-    getOptionValue("ohmodelurl", ohProductDesc.model.url, ohProductDesc.model.url);
-    // imageUri was mistake, keep compat and override with imageuri if set
-    getOptionValue("ohmodelimageuri", ohProductDesc.model.imageUri, ohProductDesc.model.imageUri);
-    getOptionValue("ohproductname", ohProductDesc.product.name, ohProductDesc.product.name);
-    getOptionValue("ohproductinfo", ohProductDesc.product.info, ohProductDesc.product.info);
-    getOptionValue("ohproducturl", ohProductDesc.product.url, ohProductDesc.product.url);
-    getOptionValue("ohproductimageuri", ohProductDesc.product.imageUri,
-                   ohProductDesc.product.imageUri);
-    getOptionValue("ohproductroom", ohProductDesc.room, ohProductDesc.room);
-    // ProductName is set to ModelName by default
-    if (ohProductDesc.product.name.empty()) {
-        ohProductDesc.product.name = ohProductDesc.model.name;
-    }
-    // ProductRoom is set to "Main Room" by default
-    if (ohProductDesc.room.empty()) {
-        ohProductDesc.room = "Main Room";
-    }
     // Sender mode: path for the command creating the mpd and mpd2sc
     // processes, and port for the auxiliary mpd.
     string senderpath;
@@ -795,7 +742,7 @@ int main(int argc, char *argv[])
 
         if (!enableAV)
             opts.options |= UpMpd::upmpdNoAV;
-        mediarenderer = new UpMpd(hwaddr, friendlyname, ohProductDesc, mpdclip, opts);
+        mediarenderer = new UpMpd(hwaddr, friendlyname, mpdclip, opts);
         UpMpdOpenHome *oh = mediarenderer->getoh();
         // rootdevice is only used if we implement the media server as
         // an embedded device, which is mostly for testing purposes
