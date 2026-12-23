@@ -43,10 +43,6 @@
 #include "curlfetch.h"
 #include "smallut.h"
 
-#ifdef ENABLE_SPOTIFY
-#include "spotify/spotiproxy.h"
-#endif
-
 using namespace std;
 using namespace std::placeholders;
 
@@ -134,17 +130,6 @@ public:
             scache.setRetentionSecs(secs);
         }
             
-#ifdef ENABLE_SPOTIFY
-        if (!plg->getname().compare("spotify")) {
-            getOptionValue("spotifyuser", user);
-            getOptionValue("spotifypass", password);
-            string cachedir = path_cat(g_cachedir, "spotify");
-            // Make sure doingproxy is set, independantly of the
-            // config variable, which is only useful for Qobuz et al
-            doingproxy = true;
-            SpotiProxy::setParams(user, password, cachedir, cachedir);
-        }
-#endif
     }
 
     bool doproxy() {
@@ -157,12 +142,6 @@ public:
     CmdTalk cmd;
     bool doingproxy{false};
 
-    // This is only used by spotify (also needs login in the c++
-    // streamer in addition to python). We could create a derived
-    // class, but seems simpler this way.
-    string user;
-    string password;
-    
     // Cached uri translation
     StreamHandle laststream;
     // Cache for searches
@@ -228,13 +207,9 @@ StreamProxy::UrlTransReturn translateurl(
     }
 
     if (method == StreamProxy::Proxy) {
-        if (!realplg->getname().compare("spotify")) {
-#ifdef ENABLE_SPOTIFY
-            fetcher = std::unique_ptr<NetFetch>(new SpotiFetch(url));
-#else
+        if (realplg->getname() == "spotify") {
             LOGERR("Spotify URL but Spotify not supported by build\n");
             return StreamProxy::Error;
-#endif
         } else {
             std::vector<std::string> headers;
             for (const auto& [k, v] :  response) {
@@ -264,7 +239,7 @@ bool PlgWithSlave::startPluginCmd(CmdTalk& cmd, const string& appname,
 
     // Send the microhttpd host:port and pathprefix strings through the environment. Used by
     // plugins which need to redirect or proxy their URLs (e.g. Qobuz, or, previously, now
-    // obsolete Tidal, Spotify...) This allows the plugin to construct appropriate URLs. The
+    // obsolete Tidal...) This allows the plugin to construct appropriate URLs. The
     // pathprefix is used to determine which plugin an URL belongs to.
     // The URLs are like: http://$UPMPD_HTTPHOSTPORT/$UPMPD_PATHPREFIX/...
     
