@@ -171,7 +171,13 @@ def build_album_metadata(
         album: Album,
         current_metadata: AlbumMetadata | None = None,
         created_timestamp: datetime.datetime | None = None,
-        updated_timestamp: datetime.datetime | None = None) -> AlbumMetadata:
+        updated_timestamp: datetime.datetime | None = None,
+        album_record_labels: list[str] | None = None,
+        album_moods: list[str] | None = None,
+        release_types: list[str] | None = None,
+        album_groupings: list[str] | None = None,
+        album_discs: list[DiscTitle] | None = None,
+        album_genres: list[str] | None = None) -> AlbumMetadata:
     updated_metadata: AlbumMetadata = AlbumMetadata()
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_ID, album.getId())
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_MEDIA_TYPE, subsonic_util.get_media_type(album))
@@ -186,34 +192,42 @@ def build_album_metadata(
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_ARTIST, album.getArtist())
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_NAME, subsonic_util.get_album_name(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_COVER_ART, album.getCoverArt())
-    disc_title_list: list[DiscTitle] = subsonic_util.get_disc_titles_from_album(album=album)
-    disc_count: int = len(disc_title_list) if disc_title_list and len(disc_title_list) > 1 else 1
+    if album_discs is None:
+        album_discs = subsonic_util.get_disc_titles_from_album(album=album)
+    disc_count: int = len(album_discs) if album_discs and len(album_discs) > 1 else 1
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_DISC_COUNT, disc_count)
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_SONG_COUNT, subsonic_util.get_album_song_count(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_DURATION, album.getDuration())
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_CREATED, subsonic_util.get_album_created(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_YEAR, album.getYear())
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_GENRE, album.getGenre())
-    genre_list: list[str] = subsonic_util.get_album_genres(
-        album=album,
-        album_metadata=updated_metadata)
-    updated_metadata.set_value(AlbumMetadataModel.ALBUM_GENRE_LIST, json.dumps(genre_list))
+    if album_genres is None:
+        album_genres = subsonic_util.get_album_genres(
+            album=album,
+            album_metadata=updated_metadata)
+    updated_metadata.set_value(AlbumMetadataModel.ALBUM_GENRE_LIST, json.dumps(album_genres))
     # save groupings
-    grouping_list: list[str] = subsonic_util.get_album_groupings(album=album, album_metadata=updated_metadata)
+    if album_groupings is None:
+        album_groupings = subsonic_util.get_album_groupings(album=album, album_metadata=updated_metadata)
     updated_metadata.set_value(
         album_metadata_model=AlbumMetadataModel.ALBUM_GROUPING,
-        value=json.dumps(grouping_list) if grouping_list is not None and len(grouping_list) > 0 else None)
-    updated_metadata.set_value(AlbumMetadataModel.ALBUM_MOOD_LIST, ", ".join(subsonic_util.get_album_moods(album)))
+        value=json.dumps(album_groupings) if album_groupings is not None and len(album_groupings) > 0 else None)
+    if album_moods is None:
+        album_moods = subsonic_util.get_album_moods(album)
+    updated_metadata.set_value(AlbumMetadataModel.ALBUM_MOOD_LIST, ", ".join(album_moods))
+    if album_record_labels is None:
+        album_record_labels = subsonic_util.get_album_record_label_names(album)
     updated_metadata.set_value(
         album_metadata_model=AlbumMetadataModel.ALBUM_RECORD_LABEL_LIST,
-        value=", ".join(subsonic_util.get_album_record_label_names(album)))
-    album_release_types: subsonic_util.AlbumReleaseTypes = subsonic_util.get_album_release_types(
-        album=album,
-        print_function=None)
-    if album_release_types:
+        value=", ".join(album_record_labels))
+    if release_types is None:
+        release_types = subsonic_util.get_album_release_types(
+            album=album,
+            print_function=None).types
+    if release_types:
         updated_metadata.set_value(
             AlbumMetadataModel.ALBUM_RELEASE_TYPE_LIST,
-            ", ".join(album_release_types.types))
+            ", ".join(release_types))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_USER_RATING, album.getUserRating())
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_DISPLAY_ARTIST, subsonic_util.get_album_display_artist(album))
     updated_metadata.set_value(AlbumMetadataModel.ALBUM_EXPLICIT_STATUS, subsonic_util.get_explicit_status(album))
@@ -322,7 +336,7 @@ def build_song_metadata(
     updated_metadata.set_value(SongMetadataModel.SONG_DIRECTORY, album_util.get_dir_from_path(song_path))
     updated_metadata.set_value(SongMetadataModel.SONG_PATH, song_path)
     updated_metadata.set_value(SongMetadataModel.SONG_PLAY_COUNT, subsonic_util.get_song_play_count(song=song))
-    updated_metadata.set_value(SongMetadataModel.SONG_PLAYED, subsonic_util.get_song_played(song=song))
+    updated_metadata.set_value(SongMetadataModel.SONG_PLAYED, song.getPlayed())
     updated_metadata.set_value(SongMetadataModel.SONG_YEAR, subsonic_util.get_song_year(song=song))
     updated_metadata.set_value(SongMetadataModel.SONG_DISPLAY_COMPOSER, subsonic_util.get_song_display_composer(song=song))
     updated_metadata.set_value(SongMetadataModel.SONG_SORT_NAME, subsonic_util.get_song_sort_name(song=song))

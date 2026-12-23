@@ -145,8 +145,10 @@ def get_verbose_logging() -> bool:
     return get_config_param_as_bool(constants.ConfigParam.VERBOSE_LOGGING)
 
 
+_enabled_album_property_key_list: tuple[AlbumPropertyKey, ...] | None = None
+
 # list of enabled AlbumPropertyKey
-def get_enabled_album_property_key_list() -> list[AlbumPropertyKey]:
+def _get_enabled_album_property_key_list() -> tuple[AlbumPropertyKey, ...]:
     enabled_list: list[AlbumPropertyKey] = []
     curr: AlbumPropertyKey
     for curr in AlbumPropertyKey:
@@ -161,7 +163,14 @@ def get_enabled_album_property_key_list() -> list[AlbumPropertyKey]:
             continue
         # all other cases, we add it to the list
         enabled_list.append(curr)
-    return enabled_list
+    return tuple(enabled_list)
+
+
+def get_enabled_album_property_key_list() -> tuple[AlbumPropertyKey, ...]:
+    global _enabled_album_property_key_list
+    if _enabled_album_property_key_list is None:
+        _enabled_album_property_key_list = _get_enabled_album_property_key_list()
+    return _enabled_album_property_key_list
 
 
 def get_items_per_page() -> int:

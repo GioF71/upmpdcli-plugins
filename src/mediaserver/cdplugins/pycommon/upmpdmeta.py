@@ -52,6 +52,8 @@ class UpMpdMeta(Enum):
     TRACK_DURATION = "trackduration"
     TRACK_NUMBER = "tracknumber"
     TRACK_YEAR = "trackyear"
+    ALBUM_PLAY_COUNT = "albumplaycount"
+    TRACK_PLAY_COUNT = "trackplaycount"
     TRACK_LAST_PLAYED = "tracklastplayed"
     DISC_NUMBER = "discnumber"
     COPYRIGHT = "copyright"

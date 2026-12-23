@@ -68,3 +68,22 @@ class SongMetadata(Metadata):
     @property
     def updated_timestamp(self) -> datetime.datetime | None:
         return self.get_value(SongMetadataModel.UPDATED_TIMESTAMP)
+
+    def song_metadata_equals(self, other: "SongMetadata | None") -> bool:
+        return song_metadata_equals(first=self, second=other)
+
+
+def song_metadata_equals(
+        first: SongMetadata | None,
+        second: SongMetadata | None) -> bool:
+    if first is second:
+        return True
+    if first is None or second is None:
+        return False
+    model: SongMetadataModel
+    for model in SongMetadataModel:
+        if model.is_created_timestamp or model.is_updated_timestamp:
+            continue
+        if first.get_value(model) != second.get_value(model):
+            return False
+    return True

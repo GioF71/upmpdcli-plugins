@@ -111,5 +111,8 @@ class Album:
     def getUserRating(self) -> int | None:
         return self.__select_item.getIntByName("userRating")
 
+    def getPlayed(self) -> str | None:
+        return self.__select_item.getByName("played")
+
     def getSongs(self) -> list[Song]:
         return [Song(x) for x in self.__select_item.getList(["song"])]

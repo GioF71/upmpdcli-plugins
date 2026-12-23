@@ -495,7 +495,7 @@ def get_filtered_enabled_album_property_key_list(
         if print_function is not None:
             print_function(f"get_filtered_enabled_album_property_key_list {msg}")
     # start from the enabled keys (not all of the AlbumPropertyKey enumerated)
-    key_list: list[AlbumPropertyKey] = config.get_enabled_album_property_key_list()
+    key_list: tuple[AlbumPropertyKey, ...] = config.get_enabled_album_property_key_list()
     value_key_list: list[str] = [x.key for x in (condition_list if condition_list else [])]
     do_print(f"value_key_list = [{value_key_list}]")
     res: list[AlbumPropertyKey] = []

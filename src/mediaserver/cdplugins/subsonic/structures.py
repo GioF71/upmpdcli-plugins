@@ -13,7 +13,27 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+from enum import Enum
 from typing import Any, NamedTuple
+
+
+class SongArtistType(Enum):
+    SONG_ALBUM_ARTIST = 1
+    SONG_ARTIST = 2
+
+
+class SongArtist(NamedTuple):
+    song_id: str
+    artist_id: str
+    artist_name: str
+
+
+class SongContributor(NamedTuple):
+    song_id: str
+    role: str
+    sub_role: str | None
+    artist_id: str
+    artist_name: str
 
 
 class RandomObjectForCoverArt(NamedTuple):

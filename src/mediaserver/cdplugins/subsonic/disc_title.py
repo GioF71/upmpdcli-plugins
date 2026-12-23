@@ -20,3 +20,21 @@ class DiscTitle(NamedTuple):
     disc_num: int
     title: str
     has_title: bool
+
+
+def disc_list_equals(
+        first: list[DiscTitle] | None,
+        second: list[DiscTitle] | None) -> bool:
+    if first is second:
+        return True
+    first_v: list[DiscTitle] = first if first else []
+    second_v: list[DiscTitle] = second if second else []
+    first_len: int = len(first_v)
+    second_len: int = len(second_v)
+    if first_len == 0 and second_len == 0:
+        return True
+    if first_len != second_len:
+        return False
+    first_set: set[tuple[int, str]] = {(x.disc_num, x.title) for x in first_v}
+    second_set: set[tuple[int, str]] = {(x.disc_num, x.title) for x in second_v}
+    return first_set == second_set

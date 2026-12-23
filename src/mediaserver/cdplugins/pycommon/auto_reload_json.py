@@ -26,11 +26,13 @@ class ThrottledAutoReloadJson:
         self._last_checked: float = 0.0
         self._last_mtime: float = 0.0
         self._cached_data: dict[str, Any] = {}
+        self.generation: int = 0
         # Load initially (will default to {} if file is missing)
         self.load()
 
     def load(self) -> None:
         """Loads the JSON file, or falls back to an empty dict if missing/invalid."""
+        self.generation += 1
         try:
             with open(self.file_path, "r", encoding="utf-8") as f:
                 data: Any = json.load(f)
