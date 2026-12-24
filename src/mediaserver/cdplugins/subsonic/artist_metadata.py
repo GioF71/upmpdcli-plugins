@@ -96,3 +96,22 @@ class ArtistMetadata(Metadata):
             any_update = True
         if any_update:
             self.set_value(ArtistMetadataModel.UPDATED_TIMESTAMP, datetime_util.now())
+
+    def artist_metadata_equals(self, other: "ArtistMetadata | None") -> bool:
+        return artist_metadata_equals(first=self, second=other)
+
+
+def artist_metadata_equals(
+        first: ArtistMetadata | None,
+        second: ArtistMetadata | None) -> bool:
+    if first is second:
+        return True
+    if first is None or second is None:
+        return False
+    model: ArtistMetadataModel
+    for model in ArtistMetadataModel:
+        if model.is_created_timestamp or model.is_updated_timestamp:
+            continue
+        if first.get_value(model) != second.get_value(model):
+            return False
+    return True

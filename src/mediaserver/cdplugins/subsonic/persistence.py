@@ -77,7 +77,7 @@ from persistence_tuple import (
     get_cover_source_by_name,
 )
 from search_util import simplify
-from song_data_structures import SongArtist, SongContributor
+from structures import SongArtist, SongContributor
 from song_metadata import SongMetadata
 from table_name import DeletedTableName, TableName
 
@@ -181,22 +181,9 @@ def __album_metadata_by_row(row: Any) -> AlbumMetadata:
     return album_metadata
 
 
-class ArtistRole:
-
-    def __init__(
-            self,
-            artist_id: str,
-            artist_role: str):
-        self.__artist_id: str = artist_id
-        self.__artist_role: str = artist_role
-
-    @property
-    def artist_id(self) -> str:
-        return self.__artist_id
-
-    @property
-    def artist_role(self) -> str:
-        return self.__artist_role
+class ArtistRole(NamedTuple):
+    artist_id: str
+    artist_role: str
 
 
 def __get_sql_create_table_album_art_by_artist_v1() -> str:
@@ -528,6 +515,23 @@ class ArtistRoleInitialEntry(NamedTuple):
     random_artist_id: str
     random_artist_sort_name: str
     random_artist_cover_art: str | None
+
+
+class SongAlbumArtistEntry(NamedTuple):
+    song_album_artist_id: str
+    song_album_id: str
+
+
+class SongArtistEntry(NamedTuple):
+    song_artist_id: str
+    song_album_id: str
+
+
+class SongContributorEntry(NamedTuple):
+    song_artist_id: str
+    song_contributor_role: str
+    song_contributor_sub_role: str | None
+    song_album_id: str
 
 
 def get_artist_roles(connection: sqlite3.Connection | None = None) -> list[ArtistRoleEntry]:
@@ -1074,6 +1078,17 @@ def _get_song_metadata_by_song_id(song_id: str, connection: sqlite3.Connection |
     return result
 
 
+def get_song_metadata_dict(song_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, SongMetadata]:
+    start: float = time.time()
+    result: dict[str, SongMetadata] = __load_song_metadata_dict(song_id_list=song_id_list, connection=connection)
+    elapsed: float = time.time() - start
+    if config.get_config_param_as_bool(constants.ConfigParam.TRACE_PERSISTENCE_OPERATIONS):
+        msgproc.log(f"get_song_metadata_dict for song_id list size [{len(song_id_list)}] "
+                    f"executed in [{elapsed:.3f}] "
+                    f"found [{result is not None}]")
+    return result
+
+
 def get_album_metadata_dict(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, AlbumMetadata]:
     start: float = time.time()
     result: dict[str, AlbumMetadata] = __load_album_metadata_dict(album_id_list=album_id_list, connection=connection)
@@ -1083,6 +1098,108 @@ def get_album_metadata_dict(album_id_list: list[str], connection: sqlite3.Connec
                     f"executed in [{elapsed:.3f}] "
                     f"found [{result is not None}]")
     return result
+
+
+def get_album_properties_dict(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, dict[str, list[Any]]]:
+    return __load_album_properties_dict(album_id_list=album_id_list, connection=connection)
+
+
+def get_album_artists_dict(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, list[ArtistFromAlbum]]:
+    return __load_album_artists_dict(album_id_list=album_id_list, connection=connection)
+
+
+def get_song_album_artists_dict(
+        song_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[SongAlbumArtistEntry]]:
+    return __load_song_album_artists_dict(song_id_list=song_id_list, connection=connection)
+
+
+def song_album_artists_equals(
+        first: list[SongArtist] | None,
+        second: list[SongAlbumArtistEntry] | None) -> bool:
+    if first is second:
+        return True
+    if first is None or second is None:
+        return False
+    first_set: set[str] = {x.artist_id for x in first}
+    second_set: set[str] = {x.song_album_artist_id for x in second}
+    return first_set == second_set
+
+
+def get_song_artists_dict(
+        song_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[SongArtistEntry]]:
+    return __load_song_artists_dict(song_id_list=song_id_list, connection=connection)
+
+
+def song_artists_equals(
+        first: list[SongArtist] | None,
+        second: list[SongArtistEntry] | None) -> bool:
+    if first is second:
+        return True
+    if first is None or second is None:
+        return False
+    first_set: set[str] = {x.artist_id for x in first}
+    second_set: set[str] = {x.song_artist_id for x in second}
+    return first_set == second_set
+
+
+def get_song_contributors_dict(
+        song_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[SongContributorEntry]]:
+    return __load_song_contributors_dict(song_id_list=song_id_list, connection=connection)
+
+
+def song_contributors_equals(
+        first: list[SongContributor] | None,
+        second: list[SongContributorEntry] | None) -> bool:
+    if first is second:
+        return True
+    if first is None or second is None:
+        return False
+    first_set: set[tuple[str, str, str | None]] = {
+        (x.artist_id, x.role, x.sub_role) for x in first
+    }
+    second_set: set[tuple[str, str, str | None]] = {
+        (x.song_artist_id, x.song_contributor_role, x.song_contributor_sub_role) for x in second
+    }
+    return first_set == second_set
+
+
+def get_album_genres_dict(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    return __load_album_genres_dict(album_id_list=album_id_list, connection=connection)
+
+
+def get_album_discs_dict(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, list[DiscTitle]]:
+    return __load_album_discs_dict(album_id_list=album_id_list, connection=connection)
+
+
+def get_album_moods_dict(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    return __load_album_moods_dict(album_id_list=album_id_list, connection=connection)
+
+
+def get_album_release_types_dict(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    return __load_album_release_types_dict(album_id_list=album_id_list, connection=connection)
+
+
+def get_album_record_labels_dict(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    return __load_album_record_labels_dict(album_id_list=album_id_list, connection=connection)
+
+
+def album_properties_contained(
+        album_id: str,
+        album_properties: dict[str, list[Any]],
+        album_properties_dict: dict[str, dict[str, list[Any]]]) -> bool:
+    existing_properties: dict[str, list[Any]] = album_properties_dict.get(album_id, {})
+    property_key: str
+    property_value_list: list[Any]
+    for property_key, property_value_list in album_properties.items():
+        if property_key not in existing_properties and len(property_value_list) > 0:
+            return False
+        existing_value_list: list[Any] = existing_properties.get(property_key, [])
+        if not set(property_value_list).issubset(set(existing_value_list)):
+            return False
+    return True
 
 
 def get_album_metadata(album_id: str, connection: sqlite3.Connection | None = None) -> AlbumMetadata | None:
@@ -1098,6 +1215,10 @@ def get_album_metadata(album_id: str, connection: sqlite3.Connection | None = No
 
 def get_artist_metadata_dict(artist_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, ArtistMetadata]:
     return __load_artist_metadata_dict(artist_id_list=artist_id_list, connection=connection)
+
+
+def get_artist_roles_dict(artist_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    return __load_artist_roles_dict(artist_id_list=artist_id_list, connection=connection)
 
 
 def get_artist_metadata(artist_id: str, connection: sqlite3.Connection | None = None) -> ArtistMetadata | None:
@@ -1302,6 +1423,33 @@ def __load_song_metadata(song_id: str, connection: sqlite3.Connection | None = N
     return result
 
 
+def __load_song_metadata_dict(song_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, SongMetadata]:
+    if song_id_list is None or len(song_id_list) == 0:
+        # just return an empty dict
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(song_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(song_id_list))
+    q: str = f"""
+    SELECT
+        {', '.join([m.column_name.value for m in SongMetadataModel])}
+    FROM
+        {TableName.SONG_METADATA_V1.value}
+    WHERE
+        {SongMetadataModel.SONG_ID.column_name.value} IN ({qmarks})
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, SongMetadata] = {}
+    for row in (rows if rows else []):
+        curr: SongMetadata = __song_metadata_by_row(row=row)
+        result[curr.song_id] = curr
+    return result
+
+
 def __load_album_metadata(album_id: str, connection: sqlite3.Connection | None = None) -> AlbumMetadata | None:
     res: dict[str, AlbumMetadata] = __load_album_metadata_dict(album_id_list=[album_id], connection=connection)
     if res and len(res) > 1:
@@ -1335,6 +1483,360 @@ def __load_album_metadata_dict(album_id_list: list[str], connection: sqlite3.Con
         curr: AlbumMetadata = __album_metadata_by_row(row=row)
         res[curr.album_id] = curr
     return res
+
+
+def __load_album_properties_dict(
+        album_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, dict[str, list[Any]]]:
+    if album_id_list is None or len(album_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(album_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(album_id_list))
+    q: str = f"""
+        SELECT
+            {AlbumPropertyMetaModel.ALBUM_ID.column_name.value},
+            {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value},
+            {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}
+        FROM
+            {TableName.ALBUM_PROPERTY_V1.value}
+        WHERE
+            {AlbumPropertyMetaModel.ALBUM_ID.column_name.value} IN ({qmarks})
+        ORDER BY
+            {AlbumPropertyMetaModel.ALBUM_ID.column_name.value},
+            {AlbumPropertyMetaModel.ALBUM_PROPERTY_KEY.column_name.value},
+            {AlbumPropertyMetaModel.ALBUM_PROPERTY_VALUE.column_name.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, dict[str, list[Any]]] = {}
+    for row in rows if rows else []:
+        album_id: str = row[0]
+        property_key: str = row[1]
+        property_value: Any = row[2]
+        properties: dict[str, list[Any]] = result.setdefault(album_id, {})
+        properties.setdefault(property_key, []).append(property_value)
+    return result
+
+
+def __load_album_artists_dict(
+        album_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[ArtistFromAlbum]]:
+    if album_id_list is None or len(album_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(album_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(album_id_list))
+    q: str = f"""
+        SELECT
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.ARTIST_ID.value},
+            {ColumnName.ARTIST_NAME.value}
+        FROM
+            {TableName.ALBUM_ARTIST_V1.value}
+        WHERE
+            {ColumnName.ALBUM_ID.value} IN ({qmarks})
+        ORDER BY
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.ID.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, list[ArtistFromAlbum]] = {}
+    for row in rows if rows else []:
+        album_id: str = row[0]
+        result.setdefault(album_id, []).append(ArtistFromAlbum(
+            album_id=album_id,
+            artist_id=row[1],
+            artist_name=row[2]))
+    return result
+
+
+def __load_song_album_artists_dict(
+        song_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[SongAlbumArtistEntry]]:
+    if song_id_list is None or len(song_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(song_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(song_id_list))
+    q: str = f"""
+        SELECT
+            {SongAlbumArtistMetaModel.SONG_ID.column_name.value},
+            {SongAlbumArtistMetaModel.SONG_ALBUM_ARTIST_ID.column_name.value},
+            {SongAlbumArtistMetaModel.SONG_ALBUM_ID.column_name.value}
+        FROM
+            {TableName.SONG_ALBUM_ARTIST_V1.value}
+        WHERE
+            {SongAlbumArtistMetaModel.SONG_ID.column_name.value} IN ({qmarks})
+        ORDER BY
+            {SongAlbumArtistMetaModel.SONG_ID.column_name.value},
+            {ColumnName.ID.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, list[SongAlbumArtistEntry]] = {}
+    for row in rows if rows else []:
+        song_id: str = row[0]
+        result.setdefault(song_id, []).append(SongAlbumArtistEntry(
+            song_album_artist_id=row[1],
+            song_album_id=row[2]))
+    return result
+
+
+def __load_song_artists_dict(
+        song_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[SongArtistEntry]]:
+    if song_id_list is None or len(song_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(song_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(song_id_list))
+    q: str = f"""
+        SELECT
+            {SongArtistMetaModel.SONG_ID.column_name.value},
+            {SongArtistMetaModel.SONG_ARTIST_ID.column_name.value},
+            {SongArtistMetaModel.SONG_ALBUM_ID.column_name.value}
+        FROM
+            {TableName.SONG_ARTIST_V1.value}
+        WHERE
+            {SongArtistMetaModel.SONG_ID.column_name.value} IN ({qmarks})
+        ORDER BY
+            {SongArtistMetaModel.SONG_ID.column_name.value},
+            {ColumnName.ID.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, list[SongArtistEntry]] = {}
+    for row in rows if rows else []:
+        song_id: str = row[0]
+        result.setdefault(song_id, []).append(SongArtistEntry(
+            song_artist_id=row[1],
+            song_album_id=row[2]))
+    return result
+
+
+def __load_song_contributors_dict(
+        song_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[SongContributorEntry]]:
+    if song_id_list is None or len(song_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(song_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(song_id_list))
+    q: str = f"""
+        SELECT
+            {SongContributorMetaModel.SONG_ID.column_name.value},
+            {SongContributorMetaModel.SONG_ARTIST_ID.column_name.value},
+            {SongContributorMetaModel.SONG_CONTRIBUTOR_ROLE.column_name.value},
+            {SongContributorMetaModel.SONG_CONTRIBUTOR_SUB_ROLE.column_name.value},
+            {SongContributorMetaModel.SONG_ALBUM_ID.column_name.value}
+        FROM
+            {TableName.SONG_CONTRIBUTOR_V1.value}
+        WHERE
+            {SongContributorMetaModel.SONG_ID.column_name.value} IN ({qmarks})
+        ORDER BY
+            {SongContributorMetaModel.SONG_ID.column_name.value},
+            {ColumnName.ID.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, list[SongContributorEntry]] = {}
+    for row in rows if rows else []:
+        song_id: str = row[0]
+        result.setdefault(song_id, []).append(SongContributorEntry(
+            song_artist_id=row[1],
+            song_contributor_role=row[2],
+            song_contributor_sub_role=row[3],
+            song_album_id=row[4]))
+    return result
+
+
+def __load_album_genres_dict(
+        album_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    if album_id_list is None or len(album_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(album_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(album_id_list))
+    q: str = f"""
+        SELECT
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.ALBUM_GENRE.value}
+        FROM
+            {TableName.ALBUM_GENRE_V1.value}
+        WHERE
+            {ColumnName.ALBUM_ID.value} IN ({qmarks})
+        ORDER BY
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.ALBUM_GENRE.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, list[str]] = {}
+    for row in rows if rows else []:
+        album_id: str = row[0]
+        album_genre: str = row[1]
+        result.setdefault(album_id, []).append(album_genre)
+    return result
+
+
+def __load_album_discs_dict(
+        album_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[DiscTitle]]:
+    if album_id_list is None or len(album_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(album_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(album_id_list))
+    q: str = f"""
+        SELECT
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.DISC_NUM.value},
+            {ColumnName.DISC_TITLE.value}
+        FROM
+            {TableName.ALBUM_DISC_V1.value}
+        WHERE
+            {ColumnName.ALBUM_ID.value} IN ({qmarks})
+        ORDER BY
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.DISC_NUM.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, list[DiscTitle]] = {}
+    for row in rows if rows else []:
+        album_id: str = row[0]
+        disc_num: int = int(row[1])
+        disc_title: str | None = row[2]
+        title: str = disc_title if disc_title is not None else f"Disc {disc_num}"
+        has_title: bool = bool(disc_title) and disc_title != f"Disc {disc_num}"
+        result.setdefault(album_id, []).append(DiscTitle(
+            disc_num=disc_num,
+            title=title,
+            has_title=has_title))
+    return result
+
+
+def __load_album_moods_dict(
+        album_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    if album_id_list is None or len(album_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(album_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(album_id_list))
+    q: str = f"""
+        SELECT
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.ALBUM_MOOD.value}
+        FROM
+            {TableName.ALBUM_MOOD_V1.value}
+        WHERE
+            {ColumnName.ALBUM_ID.value} IN ({qmarks})
+        ORDER BY
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.ALBUM_MOOD.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, list[str]] = {}
+    for row in rows if rows else []:
+        album_id: str = row[0]
+        album_mood: str = row[1]
+        result.setdefault(album_id, []).append(album_mood)
+    return result
+
+
+def __load_album_release_types_dict(
+        album_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    if album_id_list is None or len(album_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(album_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(album_id_list))
+    q: str = f"""
+        SELECT
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.ALBUM_RELEASE_TYPE.value}
+        FROM
+            {TableName.ALBUM_RELEASE_TYPE_V1.value}
+        WHERE
+            {ColumnName.ALBUM_ID.value} IN ({qmarks})
+        ORDER BY
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.ALBUM_RELEASE_TYPE.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, list[str]] = {}
+    for row in rows if rows else []:
+        album_id: str = row[0]
+        album_release_type: str = row[1]
+        result.setdefault(album_id, []).append(album_release_type)
+    return result
+
+
+def __load_album_record_labels_dict(
+        album_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    if album_id_list is None or len(album_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(album_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(album_id_list))
+    q: str = f"""
+        SELECT
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.ALBUM_RECORD_LABEL.value}
+        FROM
+            {TableName.ALBUM_RECORD_LABEL_V1.value}
+        WHERE
+            {ColumnName.ALBUM_ID.value} IN ({qmarks})
+        ORDER BY
+            {ColumnName.ALBUM_ID.value},
+            {ColumnName.ALBUM_RECORD_LABEL.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, list[str]] = {}
+    for row in rows if rows else []:
+        album_id: str = row[0]
+        album_record_label: str = row[1]
+        result.setdefault(album_id, []).append(album_record_label)
+    return result
 
 
 def load_album_song_metadata_list(album_id_list: list[str], connection: sqlite3.Connection | None = None) -> dict[str, list[SongMetadata]]:
@@ -1397,6 +1899,39 @@ def __load_artist_metadata(artist_id: str, connection: sqlite3.Connection | None
     artist_dict: dict[str, ArtistMetadata] = __load_artist_metadata_dict(artist_id_list=[artist_id], connection=connection)
     md: ArtistMetadata | None = artist_dict.get(artist_id)
     return md
+
+
+def __load_artist_roles_dict(
+        artist_id_list: list[str],
+        connection: sqlite3.Connection | None = None) -> dict[str, list[str]]:
+    if artist_id_list is None or len(artist_id_list) == 0:
+        return {}
+    the_connection: sqlite3.Connection = get_working_connection(connection)
+    parameters = tuple(artist_id_list)
+    qmarks: str = __create_qmark_list(num_qmark=len(artist_id_list))
+    q: str = f"""
+        SELECT
+            {ColumnName.ARTIST_ID.value},
+            {ColumnName.ARTIST_ROLE.value}
+        FROM
+            {TableName.ARTIST_ROLE_V1.value}
+        WHERE
+            {ColumnName.ARTIST_ID.value} IN ({qmarks})
+        ORDER BY
+            {ColumnName.ARTIST_ID.value},
+            {ColumnName.ARTIST_ROLE.value}
+    """
+    rows: list[Any] = __get_sqlite3_selector(the_connection)(
+        sql=q,
+        parameters=parameters)
+    if connection is None:
+        the_connection.close()
+    result: dict[str, list[str]] = {}
+    for row in rows if rows else []:
+        artist_id: str = row[0]
+        artist_role: str = row[1]
+        result.setdefault(artist_id, []).append(artist_role)
+    return result
 
 
 def __load_artist_roles(artist_id: str, connection: sqlite3.Connection | None = None) -> list[ArtistRole]:
@@ -1467,6 +2002,102 @@ def delete_album_metadata(
         album_id=album_id,
         connection=connection,
         do_commit=do_commit)
+
+
+def delete_album_metadata_not_in(
+        album_id_list: list[str],
+        connection: sqlite3.Connection | None = None,
+        do_commit: bool = True) -> int:
+    the_connection: sqlite3.Connection = get_working_connection(provided=connection)
+    if album_id_list is None or len(album_id_list) == 0:
+        sql: str = f"""
+            DELETE FROM
+                {TableName.ALBUM_METADATA_V1.value}
+        """
+        data: tuple[Any, ...] = ()
+    else:
+        qmark_list: str = __create_qmark_list(num_qmark=len(album_id_list))
+        sql = f"""
+            DELETE FROM
+                {TableName.ALBUM_METADATA_V1.value}
+            WHERE
+                {ColumnName.ALBUM_ID.value} NOT IN ({qmark_list})
+        """
+        data = tuple(album_id_list)
+    result: int = __execute_update(
+        sql=sql,
+        data=data,
+        connection=the_connection,
+        do_commit=False)
+    if do_commit or connection is None:
+        commit(the_connection)
+    if connection is None:
+        the_connection.close()
+    return result
+
+
+def delete_artist_metadata_not_in(
+        artist_id_list: list[str],
+        connection: sqlite3.Connection | None = None,
+        do_commit: bool = True) -> int:
+    the_connection: sqlite3.Connection = get_working_connection(provided=connection)
+    if artist_id_list is None or len(artist_id_list) == 0:
+        sql: str = f"""
+            DELETE FROM
+                {TableName.ARTIST_METADATA_V1.value}
+        """
+        data: tuple[Any, ...] = ()
+    else:
+        qmark_list: str = __create_qmark_list(num_qmark=len(artist_id_list))
+        sql = f"""
+            DELETE FROM
+                {TableName.ARTIST_METADATA_V1.value}
+            WHERE
+                {ColumnName.ARTIST_ID.value} NOT IN ({qmark_list})
+        """
+        data = tuple(artist_id_list)
+    result: int = __execute_update(
+        sql=sql,
+        data=data,
+        connection=the_connection,
+        do_commit=False)
+    if do_commit or connection is None:
+        commit(the_connection)
+    if connection is None:
+        the_connection.close()
+    return result
+
+
+def delete_song_metadata_not_in(
+        song_id_list: list[str],
+        connection: sqlite3.Connection | None = None,
+        do_commit: bool = True) -> int:
+    the_connection: sqlite3.Connection = get_working_connection(provided=connection)
+    if song_id_list is None or len(song_id_list) == 0:
+        sql: str = f"""
+            DELETE FROM
+                {TableName.SONG_METADATA_V1.value}
+        """
+        data: tuple[Any, ...] = ()
+    else:
+        qmark_list: str = __create_qmark_list(num_qmark=len(song_id_list))
+        sql = f"""
+            DELETE FROM
+                {TableName.SONG_METADATA_V1.value}
+            WHERE
+                {ColumnName.SONG_ID.value} NOT IN ({qmark_list})
+        """
+        data = tuple(song_id_list)
+    result: int = __execute_update(
+        sql=sql,
+        data=data,
+        connection=the_connection,
+        do_commit=False)
+    if do_commit or connection is None:
+        commit(the_connection)
+    if connection is None:
+        the_connection.close()
+    return result
 
 
 class InMode(Enum):
@@ -1775,6 +2406,7 @@ def save_album_properties(
 
 def save_song_metadata(
         song_metadata: SongMetadata,
+        existing_song_metadata: SongMetadata | None = None,
         context: str | None = None,
         force_insert: bool = False,
         connection: sqlite3.Connection | None = None,
@@ -1785,6 +2417,7 @@ def save_song_metadata(
     result, saveMode = __save_song_metadata(
         song_metadata=song_metadata,
         force_insert=force_insert,
+        existing_song_metadata=existing_song_metadata,
         connection=connection,
         do_commit=do_commit)
     elapsed: float = time.time() - start
@@ -1800,16 +2433,21 @@ def save_song_metadata(
 def __save_song_metadata(
         song_metadata: SongMetadata,
         force_insert: bool = False,
+        existing_song_metadata: SongMetadata | None = None,
         connection: sqlite3.Connection | None = None,
         do_commit: bool = True) -> tuple[SongMetadata, SaveMode]:
     the_connection: sqlite3.Connection = connection if connection is not None else __get_connection()
-    existing_metadata: SongMetadata | None = (_get_song_metadata_by_song_id(song_id=song_metadata.song_id, connection=the_connection)
-                                              if not force_insert
-                                              else None)
-    if existing_metadata:
+    if existing_song_metadata is not None:
+        # we cannot force insert
+        force_insert = False
+    else:
+        existing_song_metadata = (_get_song_metadata_by_song_id(song_id=song_metadata.song_id, connection=the_connection)
+                                  if not force_insert
+                                  else None)
+    if existing_song_metadata:
         # update
         updated_metadata: SongMetadata = metadata_converter.update_song_metadata(
-            existing_metadata=existing_metadata,
+            existing_metadata=existing_song_metadata,
             song_metadata=song_metadata)
         set_values: list[Any] = [updated_metadata.get_value(x) for x in __song_metadata_model_non_pk_list]
         where_values: list[Any] = [updated_metadata.get_value(x) for x in __song_metadata_model_pk_list]
@@ -2132,6 +2770,7 @@ def save_album_metadata(
         album_metadata: AlbumMetadata,
         context: str | None = None,
         force_insert: bool = False,
+        existing_album_metadata: AlbumMetadata | None = None,
         connection: sqlite3.Connection | None = None,
         do_commit: bool = True) -> tuple[AlbumMetadata, SaveMode]:
     start: float = time.time()
@@ -2140,6 +2779,7 @@ def save_album_metadata(
     result, saveMode = __save_album_metadata(
         album_metadata=album_metadata,
         force_insert=force_insert,
+        existing_album_metadata=existing_album_metadata,
         connection=connection,
         do_commit=do_commit)
     elapsed: float = time.time() - start
@@ -2172,16 +2812,21 @@ def update_album_metadata_table(
 def __save_album_metadata(
         album_metadata: AlbumMetadata,
         force_insert: bool = False,
+        existing_album_metadata: AlbumMetadata | None = None,
         connection: sqlite3.Connection | None = None,
         do_commit: bool = True) -> tuple[AlbumMetadata, SaveMode]:
     the_connection: sqlite3.Connection = connection if connection is not None else __get_connection()
-    existing_metadata: AlbumMetadata | None = (get_album_metadata(album_id=album_metadata.album_id, connection=the_connection)
-                                               if not force_insert
-                                               else None)
-    if existing_metadata:
+    if existing_album_metadata is not None:
+        # we cannot force insert
+        force_insert = False
+    else:
+        existing_album_metadata = (get_album_metadata(album_id=album_metadata.album_id, connection=the_connection)
+                                   if not force_insert
+                                   else None)
+    if existing_album_metadata:
         # update
         updated_metadata: AlbumMetadata = metadata_converter.update_album_metadata(
-            existing_metadata=existing_metadata,
+            existing_metadata=existing_album_metadata,
             album_metadata=album_metadata)
         set_values: list[Any] = [updated_metadata.get_value(x) for x in __album_metadata_model_non_pk_list]
         where_values: list[Any] = [updated_metadata.get_value(x) for x in __album_metadata_model_pk_list]
@@ -2223,12 +2868,14 @@ def __save_album_metadata(
 def save_artist_metadata(
         artist_metadata: ArtistMetadata,
         connection: sqlite3.Connection | None = None,
+        existing_metadata: ArtistMetadata | None = None,
         do_commit: bool = True) -> ArtistMetadata:
     start: float = time.time()
     the_connection: sqlite3.Connection = connection if connection is not None else __get_connection()
     result: ArtistMetadata = __save_artist_metadata(
         artist_metadata=artist_metadata,
         connection=the_connection,
+        existing_metadata=existing_metadata,
         do_commit=do_commit)
     elapsed: float = time.time() - start
     if config.get_verbose_logging():
@@ -2290,15 +2937,17 @@ def prune_song_metadata(
 def __save_artist_metadata(
         artist_metadata: ArtistMetadata,
         connection: sqlite3.Connection | None = None,
-        do_commit: bool = True) -> ArtistMetadata:
+        do_commit: bool = True,
+        existing_metadata: ArtistMetadata | None = None) -> ArtistMetadata:
     the_connection: sqlite3.Connection = connection if connection is not None else __get_connection()
     if config.get_verbose_logging():
         msgproc.log(f"save_artist_metadata for artist_id: {artist_metadata.artist_id} "
                     f"name [{artist_metadata.artist_name}] "
                     f"musicbrainz_id [{artist_metadata.artist_musicbrainz_id}]")
-    existing_metadata: ArtistMetadata | None = get_artist_metadata(
-        artist_id=artist_metadata.artist_id,
-        connection=the_connection)
+    if existing_metadata is None:
+        existing_metadata = get_artist_metadata(
+            artist_id=artist_metadata.artist_id,
+            connection=the_connection)
     if existing_metadata:
         # update
         updated_metadata: ArtistMetadata = metadata_converter.update_artist_metadata(
@@ -3620,6 +4269,20 @@ def do_migration_78():
             column_type="TEXT"))
 
 
+def do_migration_79():
+    for table_name in [
+            TableName.ALBUM_RECORD_LABEL_V1.value,
+            TableName.ALBUM_GENRE_V1.value,
+            TableName.ALBUM_MOOD_V1.value,
+            TableName.ALBUM_RELEASE_TYPE_V1.value]:
+        __do_create_table(
+            table_name=table_name,
+            sql=create_index_on_columns(
+                table_name=table_name,
+                index_name=f"{table_name}_{ColumnName.ALBUM_ID.value}_index",
+                column_name_list=[ColumnName.ALBUM_ID]))
+
+
 def do_migration_77():
     # Replace the (key, value) index with a covering (key, value, album_id) one.
     # The old index does not contain album_id, so queries that scan it in
@@ -4812,7 +5475,15 @@ def __init():
                 applies_on=78,
                 migration_name=(f"Altering table {TableName.SONG_METADATA_V1.value} "
                                 f"adding {SongMetadataModel.SONG_DIRECTORY.column_name.value}"),
-                migration_function=do_migration_78)]
+                migration_function=do_migration_78),
+        __create_migration(
+                applies_on=79,
+                migration_name=(f"Creating indexes on {ColumnName.ALBUM_ID.value} for "
+                                f"{TableName.ALBUM_RECORD_LABEL_V1.value}, "
+                                f"{TableName.ALBUM_GENRE_V1.value}, "
+                                f"{TableName.ALBUM_MOOD_V1.value}, "
+                                f"{TableName.ALBUM_RELEASE_TYPE_V1.value}"),
+                migration_function=do_migration_79)]
     current_migration: Migration
     migration_counter: int
     for migration_counter, current_migration in enumerate(migrations):

@@ -20,3 +20,19 @@ class ArtistFromAlbum(NamedTuple):
     album_id: str
     artist_id: str
     artist_name: str
+
+
+def album_artists_equals(
+        first: list[ArtistFromAlbum] | None,
+        second: list[ArtistFromAlbum] | None) -> bool:
+    if first is second:
+        return True
+    if first is None or second is None:
+        return False
+    first_set: set[tuple[str, str, str]] = {
+        (x.album_id, x.artist_id, x.artist_name) for x in first
+    }
+    second_set: set[tuple[str, str, str]] = {
+        (x.album_id, x.artist_id, x.artist_name) for x in second
+    }
+    return first_set == second_set

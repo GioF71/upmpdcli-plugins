@@ -1,5 +1,30 @@
 # Subsonic Plugin Release Notes
 
+## Release 0.10.2
+
+- Metadata: add Play count at track level
+- Metadata: add Play count at album level
+- Full scan (includes expensive song preload) now happens every PRELOAD_FULL_SCAN_EVERY iterations (default: 8)
+- Improve performance of preload_artists (avoid update metadata and roles when there are no changes, prune changed using not in)
+- Improve performance of preload_album (avoid loading album_metadata one by one)
+- Improve performance of preload_album (avoid saving album_metadata_v1 when there are no changes)
+- Improve performance of preload_album (avoid saving album_properties_v1 when there are no changes)
+- Improve performance of preload_album (avoid saving album_artist_v1 when there are no changes)
+- Improve performance of preload_album (avoid saving album_genre_v1 when there are no changes)
+- Improve performance of preload_album (avoid saving album_disc_v1 when there are no changes)
+- Improve performance of preload_album (avoid saving album_mood_v1 when there are no changes)
+- Improve performance of preload_album (avoid saving album_release_type_v1 when there are no changes)
+- Improve performance of preload_album (reuse calculated values insted of rebuilding)
+- Improve performance of preload_songs (avoid loading song_metadata one by one)
+- Improve performance of preload_songs (avoid saving song_metadata_v1 when there are no changes)
+- Improve performance of preload_songs (avoid saving song_album_artist_v1 when there are no changes)
+- Improve performance of preload_songs (avoid saving song_artist_v1 when there are no changes)
+- Improve performance of preload_songs (avoid saving song_contributor_v1 when there are no changes)
+- Preload: pruning is done using list[str] for keys for artist, album and song metadata tables
+- Preload: new defaults preloadsearchsize to 250 and preloadlogeverynsearches to 2 (we still see a log every 500 elements)
+- Preload: corrected yield time calculation
+- Log a warning when an artist without roles is encountered during preloading
+
 ## Release 0.10.1
 
 - Drop MINIMIZE_IDENTIFIER_LENGTH and stick with default behavior

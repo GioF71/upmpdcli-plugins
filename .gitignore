@@ -26,3 +26,8 @@ compile_commands.json
 .cache
 .cache
 src/mediaserver/cdplugins/minenv.env
+# zed configuration files
+**/pyrightconfig.json
+# vscode directories
+**/.vscode
+
