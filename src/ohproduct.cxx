@@ -34,6 +34,7 @@
 #include "libupnpp/log.hxx"
 #include "libupnpp/soaphelp.hxx"
 
+#include "main.hxx"
 #include "upmpd.hxx"
 #include "upmpdutils.hxx"
 #include "pathut.h"
@@ -60,10 +61,13 @@ const std::string OHReceiverSourceType{"Receiver"};
 const std::string OHRadioSourceName{"Radio"};
 const std::string OHRadioSourceType{"Radio"};
 
-OHProduct::OHProduct(UpMpd *dev, UpMpdOpenHome *udev, ohProductDesc_t& ohProductDesc, int version)
+static void ohpInitConf(ohProductDesc_t& ohProductDesc);
+
+OHProduct::OHProduct(UpMpd *dev, UpMpdOpenHome *udev, int version)
     : OHService(sTpProduct + SoapHelp::i2s(version), sIdProduct, "OHProduct.xml", dev, udev),
-      m_ohProductDesc(ohProductDesc), m_sourceIndex(0), m_standby(false)
+      m_sourceIndex(0), m_standby(false)
 {
+    ohpInitConf(m_ohProductDesc);
     // Playlist must stay first.
     m_sources.emplace_back(OHPlaylistSourceType, OHPlaylistSourceName);
     if (m_udev->getohrd()) {
@@ -456,4 +460,63 @@ void OHProduct::listScripts(vector<pair<string, string> >& sources)
     }
     closedir(dirp);
     return;
+}
+
+static ohProductDesc_t ohProductDescDefs = {
+    // Manufacturer
+    {
+        "UpMPDCli heavy industries Co.",            // name
+        "Such nice guys and gals",                  // info
+        "http://www.lesbonscomptes.com/upmpdcli",   // url
+        ""                                          // imageUri
+    },
+    // Model
+    {
+        "UpMPDCli UPnP-MPD gateway",                // name
+        "",                                         // info
+        "http://www.lesbonscomptes.com/upmpdcli",   // url
+        ""                                          // imageUri
+    },
+    // Product
+    {
+        "Upmpdcli",                                 // name
+        // Can't use g_upmpdcli_package_version here because it's in an other file and may not be
+        // initialized yet (legit chrashes with gcc15).
+        UPMPDCLI_VERSION,                           // info
+        "",                                         // url
+        ""                                          // imageUri
+    }
+};
+
+
+static void ohpInitConf(ohProductDesc_t& ohpd)
+{
+    ohpd = ohProductDescDefs;
+    getOptionValue("ohmanufacturername", ohpd.manufacturer.name,
+                   ohpd.manufacturer.name);
+    getOptionValue("ohmanufacturerinfo", ohpd.manufacturer.info,
+        ohpd.manufacturer.info);
+    getOptionValue("ohmanufacturerurl", ohpd.manufacturer.url,
+        ohpd.manufacturer.url);
+    getOptionValue("ohmanufacturerimageuri", ohpd.manufacturer.imageUri,
+        ohpd.manufacturer.imageUri);
+    getOptionValue("ohmodelname", ohpd.model.name, ohpd.model.name);
+    getOptionValue("ohmodelinfo", ohpd.model.info, ohpd.model.info);
+    getOptionValue("ohmodelurl", ohpd.model.url, ohpd.model.url);
+    // imageUri was mistake, keep compat and override with imageuri if set
+    getOptionValue("ohmodelimageuri", ohpd.model.imageUri, ohpd.model.imageUri);
+    getOptionValue("ohproductname", ohpd.product.name, ohpd.product.name);
+    getOptionValue("ohproductinfo", ohpd.product.info, ohpd.product.info);
+    getOptionValue("ohproducturl", ohpd.product.url, ohpd.product.url);
+    getOptionValue("ohproductimageuri", ohpd.product.imageUri,
+                   ohpd.product.imageUri);
+    getOptionValue("ohproductroom", ohpd.room, ohpd.room);
+    // ProductName is set to ModelName by default
+    if (ohpd.product.name.empty()) {
+        ohpd.product.name = ohpd.model.name;
+    }
+    // ProductRoom is set to "Main Room" by default
+    if (ohpd.room.empty()) {
+        ohpd.room = "Main Room";
+    }
 }

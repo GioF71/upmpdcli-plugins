@@ -69,8 +69,7 @@ private:
 class UpMpdOpenHome : public UpMpdDevice {
 public:
     UpMpdOpenHome(UpMpd *upmpd, const std::string& deviceid,
-                  const std::string &friendlyname,
-                  ohProductDesc_t& ohProductDesc);
+                  const std::string &friendlyname);
 
     OHInfo *getohif() {return m_ohif;}
     OHPlaylist *getohpl() {return m_ohpl;}
@@ -132,7 +131,7 @@ public:
         int sendermpdport{0};
     };
     UpMpd(const std::string& hwaddr, const std::string& friendlyname,
-          ohProductDesc_t& ohProductDesc, MPDCli *mpdcli, Options opts);
+          MPDCli *mpdcli, Options opts);
     ~UpMpd();
 
     UpMpdOpenHome *getoh() {return m_oh;}

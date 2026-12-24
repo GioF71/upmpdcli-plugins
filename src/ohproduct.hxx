@@ -30,9 +30,16 @@ class UpMpd;
 class UpMpdOpenHome;
 using namespace UPnPP;
 
+typedef struct {
+    ohInfoDesc_t manufacturer;
+    ohInfoDesc_t model;
+    ohInfoDesc_t product;
+    std::string room;
+} ohProductDesc_t;
+
 class OHProduct : public OHService {
 public:
-    OHProduct(UpMpd *dev, UpMpdOpenHome *udev, ohProductDesc_t& ohProductDesc, int version);
+    OHProduct(UpMpd *dev, UpMpdOpenHome *udev, int version);
     virtual ~OHProduct() = default;
     
     int iSetSourceIndex(int index);
@@ -60,7 +67,7 @@ private:
     int iSrcNameToIndex(const std::string& nm);
     void listScripts(std::vector<std::pair<std::string, std::string>>& sources);
     
-    ohProductDesc_t& m_ohProductDesc;
+    ohProductDesc_t m_ohProductDesc;
     int m_sourceIndex;
     bool m_standby;
     std::string m_standbycmd;
