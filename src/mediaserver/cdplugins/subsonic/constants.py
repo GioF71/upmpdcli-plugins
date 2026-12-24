@@ -19,7 +19,7 @@ from typing import Any, NamedTuple
 
 
 class PluginConstant(Enum):
-    PLUGIN_RELEASE = "0.10.1"
+    PLUGIN_RELEASE = "0.10.2"
     PLUGIN_NAME = "subsonic"
 
 
@@ -43,7 +43,6 @@ class ItemKey(Enum):
     IS_COMPILATION = "isCompilation"
     ROLES = "roles"
     MOODS = "moods"
-    PLAYED = "played"
     DISPLAY_ARTIST = "displayArtist"
     DISPLAY_ALBUM_ARTIST = "displayAlbumArtist"
     ITEM_SIZE = "size"
@@ -425,6 +424,11 @@ class ConfigParam(Enum):
                      "might be useful with Linn Kazoo as this will "
                      "defeat its excessive caching"))
 
+    PRELOAD_DUMP_API_ELAPSED = _ConfigParamData(
+        "preloaddumpapielapsed",
+        default_value=0,
+        description=("Show elapsed time for each API call during preload"))
+
     PRELOAD_SKIP_FIRST = _ConfigParamData(
         "preloadskipfirst",
         default_value=0,
@@ -440,6 +444,11 @@ class ConfigParam(Enum):
         "preloadintervalsec",
         default_value=3 * 3600,
         description=("Interval in seconds between preload iterations"))
+
+    PRELOAD_FULL_SCAN_EVERY = _ConfigParamData(
+        "preloadfullscanevery",
+        default_value=8,
+        description=("How often the scan will be full"))
 
     PRELOAD_VERBOSE_LOGGING = _ConfigParamData(
         key="preloadverboselogging",
@@ -599,12 +608,12 @@ class ConfigParam(Enum):
 
     PRELOAD_SEARCH_SIZE = _ConfigParamData(
         "preloadsearchsize",
-        default_value=50,
-        description=("Search count during preload, defaults to 100"))
+        default_value=250,
+        description=("Search count during preload, defaults to 250"))
 
     PRELOAD_LOG_EVERY_N_SEARCHES = _ConfigParamData(
         "preloadlogeverynsearches",
-        default_value=10,
+        default_value=2,
         description=("How often we want a feedback of what's loading"))
 
     PRELOAD_YIELD_MILLISEC = _ConfigParamData(

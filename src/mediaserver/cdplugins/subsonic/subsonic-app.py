@@ -526,9 +526,11 @@ def _load_albums_by_type(
         fromYear: Any | None = None,
         toYear: Any | None = None,
         options: dict[str, Any] | None = None) -> list:
+    def msgproc_log(msg: str):
+        msgproc.log(f"_load_albums_by_type {msg}")
     # sanity check: query_type is required here
     if tag_type.query_type is None:
-        msgproc.log("_load_albums_by_type missing query_type")
+        msgproc_log("missing query_type")
         return []
     roundtrip_start: float = time.time()
     use_last_for_next: bool = option_util.get_option(options=options, option_key=OptionKey.USE_LAST_FOR_NEXT)
@@ -541,11 +543,11 @@ def _load_albums_by_type(
         fromYear=fromYear if tag_type != TagType.OLDEST_ALBUMS else toYear,
         toYear=toYear if tag_type != TagType.OLDEST_ALBUMS else fromYear)
     req_elapsed: float = time.time() - req_start
-    msgproc.log(f"Requested [{request_size}] albums from offset [{offset}] -> received [{len(albumList)}] in [{req_elapsed:.3f}]")
+    msgproc_log(f"Requested [{request_size}] albums from offset [{offset}] -> received [{len(albumList)}] in [{req_elapsed:.3f}]")
     current_album: Album
     tag_cached: bool = False
     counter: int = offset
-    to_show: list[Album] = albumList[0:min(len(albumList), size)]
+    to_show: list[Album] = albumList[0:min(len(albumList), size)] if len(albumList) > 0 else []
     add_next: bool = len(albumList) == request_size
     total_elapsed_list: list[float] = []
     caching_elapsed_list: list[float] = []
@@ -581,7 +583,7 @@ def _load_albums_by_type(
                     album=current_album,
                     options=out_options))
         except Exception as add_entry_ex:  # noqa: BLE001
-            msgproc.log(f"_load_albums_by_type [{tag_type.query_type}] "
+            msgproc_log(f"[{tag_type.query_type}] "
                         f"cannot add album with album_id [{current_album.getId()}] "
                         f"counter [{counter}] "
                         f"due to [{type(add_entry_ex)}] [{add_entry_ex}]")
@@ -600,22 +602,23 @@ def _load_albums_by_type(
             subsonic_util.set_featured(obj=for_next, target=next_page)
             entries.append(next_page)
         except Exception as add_next_exc:  # noqa: BLE001
-            msgproc.log(f"_load_albums_by_type [{tag_type.query_type}] "
+            msgproc_log(f"[{tag_type.query_type}] "
                         f"cannot add album_id [{for_next.getId()}] "
                         f"as next entry due to [{type(add_next_exc)}] [{add_next_exc}]")
         next_total_elapsed: float = time.time() - next_start
         total_elapsed_list.append(next_total_elapsed)
     roundtrip_elapsed: float = time.time() - roundtrip_start
-    msgproc.log(f"_load_albums_by_type roundtrip [{roundtrip_elapsed:.3f}] "
-                f"api [{req_elapsed:.3f}] "
-                f"proc total [{sum(total_elapsed_list):.3f}] (cnt [{len(total_elapsed_list)}] "
-                f"avg [{statistics.fmean(total_elapsed_list):.3f}] "
-                f"min [{min(total_elapsed_list):.3f}] "
-                f"max [{max(total_elapsed_list):.3f}]) "
-                f"proc caching (portion of proc) [{sum(caching_elapsed_list):.3f}] (cnt [{len(caching_elapsed_list)}] "
-                f"avg [{statistics.fmean(caching_elapsed_list):.3f}] "
-                f"min [{min(caching_elapsed_list):.3f}] "
-                f"max [{max(caching_elapsed_list):.3f}])")
+    if len(entries) > 0:
+        msgproc_log(f"roundtrip [{roundtrip_elapsed:.3f}] "
+                    f"api [{req_elapsed:.3f}] "
+                    f"proc total [{sum(total_elapsed_list):.3f}] (cnt [{len(total_elapsed_list)}] "
+                    f"avg [{statistics.fmean(total_elapsed_list):.3f}] "
+                    f"min [{min(total_elapsed_list):.3f}] "
+                    f"max [{max(total_elapsed_list):.3f}]) "
+                    f"proc caching (portion of proc) [{sum(caching_elapsed_list):.3f}] (cnt [{len(caching_elapsed_list)}] "
+                    f"avg [{statistics.fmean(caching_elapsed_list):.3f}] "
+                    f"min [{min(caching_elapsed_list):.3f}] "
+                    f"max [{max(caching_elapsed_list):.3f}])")
     return entries
 
 
@@ -1125,7 +1128,7 @@ def handler_element_favorite_songs_container(objid, item_identifier: ItemIdentif
 
 
 def __get_timestamp(song: Song) -> float:
-    ts: str | None = subsonic_util.get_song_played(song=song)
+    ts: str | None = song.getPlayed() if song else None
     if ts is not None and len(ts) > 0:
         dt_obj: datetime.datetime = datetime.datetime.fromisoformat(ts)
         return dt_obj.timestamp()

@@ -85,3 +85,10 @@ class Song:
 
     def getStarred(self) -> str | None:
         return self.__select_item.getByName("starred")
+
+    def getPlayed(self) -> str | None:
+        return self.__select_item.getByName("played")
+
+    def getPlayCount(self) -> int | None:
+        return self.__select_item.getIntByName("playCount", 0)
+    

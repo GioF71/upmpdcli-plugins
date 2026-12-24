@@ -16,11 +16,6 @@
 from typing import NamedTuple
 
 
-class ArtistIdName(NamedTuple):
-    artist_id: str
-    artist_name: str
-
-
 class ArtistIdNameCoverArt(NamedTuple):
     artist_id: str
     artist_name: str | None

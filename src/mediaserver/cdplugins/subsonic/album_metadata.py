@@ -14,6 +14,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
+import copy
 import datetime
 from typing import Any
 
@@ -168,9 +169,35 @@ class AlbumMetadata(Metadata):
         return self.get_value(AlbumMetadataModel.ALBUM_REPLAY_GAIN, "")
 
     @property
+    def play_count(self) -> int | None:
+        return self.get_value(AlbumMetadataModel.ALBUM_PLAY_COUNT)
+
+    @property
     def created_timestamp(self) -> datetime.datetime | None:
         return self.get_value(AlbumMetadataModel.CREATED_TIMESTAMP)
 
     @property
     def updated_timestamp(self) -> datetime.datetime | None:
         return self.get_value(AlbumMetadataModel.UPDATED_TIMESTAMP)
+
+    def album_metadata_equals(self, other: "AlbumMetadata | None") -> bool:
+        return album_metadata_equals(first=self, second=other)
+
+    def clone(self) -> "AlbumMetadata":
+        return copy.deepcopy(self)
+
+
+def album_metadata_equals(
+        first: AlbumMetadata | None,
+        second: AlbumMetadata | None) -> bool:
+    if first is second:
+        return True
+    if first is None or second is None:
+        return False
+    model: AlbumMetadataModel
+    for model in AlbumMetadataModel:
+        if model.is_created_timestamp or model.is_updated_timestamp:
+            continue
+        if first.get_value(model) != second.get_value(model):
+            return False
+    return True

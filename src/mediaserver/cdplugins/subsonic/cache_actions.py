@@ -29,7 +29,7 @@ from artist_from_album import ArtistFromAlbum
 from artist_metadata import ArtistMetadata
 from metadata_model import AlbumMetadataModel, SongMetadataModel
 from msgproc_provider import msgproc
-from song_data_structures import SongArtist, SongArtistType, SongContributor
+from structures import SongArtist, SongArtistType, SongContributor
 from subsonic_connector.album import Album
 from subsonic_connector.song import Song
 from table_name import TableName
